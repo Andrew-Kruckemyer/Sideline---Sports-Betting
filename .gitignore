@@ -1,0 +1,46 @@
+# Local environment variables (keep example configuration)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Frontend dependencies and generated output
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# Python virtual environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local SQLite databases and transaction files
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Test artifacts and coverage
+test-results/
+playwright-report/
+playwright/.cache/
+coverage/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# Logs and local OS/editor files
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*.swo
