@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,8 +22,15 @@ def me(user: User = Depends(get_user)):
 
 
 @router.get("/events", response_model=list[EventOut])
-def events(db: Session = Depends(get_db)):
-    return db.scalars(select(Event).order_by(Event.starts_at, Event.id)).all()
+def events(request: Request, db: Session = Depends(get_db)):
+    live = request.app.state.nfl_feed.mode == "live"
+    query = select(Event).where(Event.feed.has() if live else ~Event.feed.has())
+    return db.scalars(query.order_by(Event.starts_at, Event.id)).all()
+
+
+@router.get("/feed")
+def feed_status(request: Request):
+    return request.app.state.nfl_feed.status()
 
 
 @router.post("/bets/quote", response_model=QuoteOut)
@@ -44,4 +51,7 @@ def list_bets(user: User = Depends(get_user), db: Session = Depends(get_db)):
 @router.post("/simulation/events/{event_id}/settle")
 def simulate(event_id: int, scores: ScoreIn, db: Session = Depends(get_db)):
     # Local development tool, intentionally shared across demo accounts.
+    event = db.get(Event, event_id)
+    if event and event.feed:
+        raise HTTPException(409, "Real NFL games are settled only by the score provider.")
     return settle_event(db, event_id, scores.away_score, scores.home_score)

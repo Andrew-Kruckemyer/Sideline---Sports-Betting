@@ -17,7 +17,11 @@ export interface Game {
   home_abbr: string
   home_color: string
   starts_at: string
-  status: 'scheduled' | 'final'
+  status: 'scheduled' | 'live' | 'final' | 'postponed' | 'suspended' | 'cancelled' | 'unavailable'
+  source: 'demo' | 'espn'
+  status_detail: string | null
+  scores_updated_at: string | null
+  schedule: { season_year: number; season_type: number; week_number: number; label: string } | null
   away_score: number | null
   home_score: number | null
   outcomes: Outcome[]
@@ -43,3 +47,11 @@ export interface Bet {
 export interface Quote { stake_cents: number; profit_cents: number; potential_return_cents: number; odds: number }
 export interface Selection { game: Game; outcome: Outcome }
 export interface Settlement { settled_bets: number; won: number; lost: number; push: number }
+export interface FeedStatus {
+  mode: 'live' | 'demo'
+  provider: string
+  last_success: string | null
+  state: 'ready' | 'delayed' | 'demo'
+  message: string | null
+  poll_seconds: number
+}

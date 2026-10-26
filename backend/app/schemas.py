@@ -24,6 +24,13 @@ class OutcomeOut(ORMModel):
     odds: int
 
 
+class ScheduleOut(ORMModel):
+    season_year: int
+    season_type: int
+    week_number: int
+    label: str
+
+
 class EventOut(ORMModel):
     id: int
     sport: str
@@ -38,11 +45,15 @@ class EventOut(ORMModel):
     away_score: int | None
     home_score: int | None
     outcomes: list[OutcomeOut]
+    source: Literal["demo", "espn"]
+    status_detail: str | None
+    scores_updated_at: datetime | None
+    schedule: ScheduleOut | None
 
-    @field_validator("starts_at")
+    @field_validator("starts_at", "scores_updated_at")
     @classmethod
     def utc_start(cls, value):
-        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+        return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
 
 
 class WagerIn(BaseModel):

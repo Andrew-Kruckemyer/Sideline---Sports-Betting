@@ -1,4 +1,4 @@
-import type { Bet, Game, Quote, Settlement, User } from './types'
+import type { Bet, FeedStatus, Game, Quote, Settlement, User } from './types'
 
 async function request<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -15,6 +15,7 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 export const api = {
   me: () => request<User>('/me'),
   events: () => request<Game[]>('/events'),
+  feed: () => request<FeedStatus>('/feed'),
   bets: () => request<Bet[]>('/bets'),
   quote: (outcome_id: number, stake: string) => request<Quote>('/bets/quote', { outcome_id, stake }),
   place: (outcome_id: number, stake: string, request_id: string) => request<Bet>('/bets', { outcome_id, stake, request_id }),

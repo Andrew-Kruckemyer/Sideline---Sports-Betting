@@ -35,6 +35,43 @@ class Event(Base):
     away_score: Mapped[int | None]
     home_score: Mapped[int | None]
     outcomes: Mapped[list["Outcome"]] = relationship(back_populates="event", order_by="Outcome.id", lazy="selectin")
+    feed: Mapped["EventFeed | None"] = relationship(back_populates="event", lazy="selectin")
+    schedule: Mapped["EventSchedule | None"] = relationship(lazy="selectin")
+
+    @property
+    def source(self) -> str:
+        return "espn" if self.feed else "demo"
+
+    @property
+    def status_detail(self) -> str | None:
+        return self.feed.status_detail if self.feed else None
+
+    @property
+    def scores_updated_at(self) -> datetime | None:
+        return self.feed.synced_at if self.feed else None
+
+
+class EventFeed(Base):
+    """Additive metadata table keeps existing games, bets, and balances intact."""
+    __tablename__ = "event_feeds"
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(40), unique=True)
+    status_detail: Mapped[str] = mapped_column(String(160))
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    has_started: Mapped[bool] = mapped_column(default=False)
+    event: Mapped[Event] = relationship(back_populates="feed")
+
+
+class EventSchedule(Base):
+    """Week metadata is additive, including for databases with existing live bets."""
+    __tablename__ = "event_schedules"
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    season_year: Mapped[int]
+    season_type: Mapped[int]
+    week_number: Mapped[int]
+    label: Mapped[str] = mapped_column(String(80))
 
 
 class Outcome(Base):

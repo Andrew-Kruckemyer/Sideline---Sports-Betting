@@ -129,6 +129,18 @@ input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .odds-check { position: absolute; right: 2px; top: 2px; }
 .score { margin-left: auto; margin-right: 3px; color: #c5f277; }
 .final-label { color: #c5f277; }
+.live-label { color: #ffb278; }
+.market-unavailable { text-align: center; color: #84917d; font-size: 12px; }
+.game-feed-detail { font-size: 10px; color: #a6b895; margin: 0 0 12px; }
+.feed-status { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 14px; margin-bottom: 20px; border: 1px solid #445734; border-radius: 7px; font-size: 10px; line-height: 1.7; color: #acbf98; }
+.feed-status strong { color: #c5f277; }
+.feed-delayed { border-color: #79513d; }
+.feed-delayed strong { color: #ffb278; }
+.week-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; font-size: 10px; color: #a6b895; }
+.week-filter label { color: #c5f277; }
+.week-filter select { max-width: 100%; min-height: 38px; padding: 8px 28px 8px 10px; border: 1px solid #445734; border-radius: 5px; background: #1b2318; color: #e9f2e0; font: inherit; }
+.week-filter select:focus-visible { outline: 2px solid #c5f277; outline-offset: 2px; }
+.week-filter > span { font-size: 9px; }
 .board-note { text-align: center; color: #84927d; font-size: 9px; line-height: 1.7; margin: 20px 0 30px; }
 .bet-slip { border: 1px solid #333e2e; background: #181e18; border-radius: 9px; align-self: start; position: sticky; top: 22px; overflow: hidden; scroll-margin-top: 20px; }
 .slip-title { padding: 19px 18px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #313d2c; }

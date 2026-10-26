@@ -1,5 +1,5 @@
 """All authoritative money, placement, and settlement rules live here."""
-from datetime import timezone
+from datetime import timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
@@ -21,6 +21,11 @@ def potential_return(stake_cents: int, odds: int) -> int:
 
 def is_open(event: Event) -> bool:
     starts = event.starts_at.replace(tzinfo=timezone.utc) if event.starts_at.tzinfo is None else event.starts_at
+    if event.feed:
+        synced = event.feed.synced_at
+        synced = synced.replace(tzinfo=timezone.utc) if synced.tzinfo is None else synced
+        if synced < utcnow() - timedelta(minutes=5):
+            return False
     return event.status == "scheduled" and starts > utcnow()
 
 
@@ -49,13 +54,20 @@ def place_bet(db: Session, user: User, wager: PlaceBetIn) -> Bet:
     outcome = db.get(Outcome, wager.outcome_id)
     if not outcome:
         raise HTTPException(404, "Selection not found.")
+    if not is_open(outcome.event):
+        raise HTTPException(409, "This game is closed for betting or awaiting a fresh score update.")
     # The event write serializes placement with settlement on SQLite and PostgreSQL.
     locked = db.execute(update(Event).where(
         Event.id == outcome.event_id, Event.status == "scheduled", Event.starts_at > utcnow(),
-    ).values(status="scheduled"))
+    ).values(status="scheduled").execution_options(synchronize_session=False))
     if locked.rowcount != 1:
         db.rollback()
         raise HTTPException(409, "This game is closed for betting.")
+    # Read the feed metadata again after acquiring the game lock.
+    db.refresh(outcome.event)
+    if not is_open(outcome.event):
+        db.rollback()
+        raise HTTPException(409, "This game is awaiting a fresh score update.")
     # A concurrent retry may have committed while this request waited for the lock.
     previous = existing_bet(db, user.id, wager)
     if previous:
@@ -98,10 +110,11 @@ def result_for(bet: Bet, away: int, home: int) -> str:
     return "won" if margin > 0 else "lost" if margin < 0 else "push"
 
 
-def settle_event(db: Session, event_id: int, away: int, home: int) -> dict:
+def settle_event(db: Session, event_id: int, away: int, home: int, *, commit: bool = True, cancelled: bool = False) -> dict:
     # Only one request can transition this event. All credits commit with the result.
-    updated = db.execute(update(Event).where(Event.id == event_id, Event.status == "scheduled")
-                         .values(status="final", away_score=away, home_score=home))
+    updated = db.execute(update(Event).where(Event.id == event_id, Event.status.in_(["scheduled", "live", "postponed", "suspended", "unavailable"]))
+                         .values(status="cancelled" if cancelled else "final",
+                                 away_score=None if cancelled else away, home_score=None if cancelled else home))
     if updated.rowcount != 1:
         db.rollback()
         if db.get(Event, event_id) is None:
@@ -111,7 +124,8 @@ def settle_event(db: Session, event_id: int, away: int, home: int) -> dict:
     counts = {"won": 0, "lost": 0, "push": 0}
     credits: dict[str, int] = {}
     for bet in bets:
-        bet.status = result_for(bet, away, home)
+        # A cancelled game refunds every pending stake, using the existing push status.
+        bet.status = "push" if cancelled else result_for(bet, away, home)
         bet.return_cents = bet.potential_return_cents if bet.status == "won" else bet.stake_cents if bet.status == "push" else 0
         bet.settled_at = utcnow()
         counts[bet.status] += 1
@@ -121,5 +135,6 @@ def settle_event(db: Session, event_id: int, away: int, home: int) -> dict:
     for user_id in sorted(credits):
         db.execute(update(User).where(User.id == user_id)
                    .values(balance_cents=User.balance_cents + credits[user_id]))
-    db.commit()
+    if commit:
+        db.commit()
     return {"event_id": event_id, "settled_bets": len(bets), **counts}

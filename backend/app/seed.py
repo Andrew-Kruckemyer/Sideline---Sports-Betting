@@ -9,7 +9,7 @@ from .models import Event, Outcome
 
 
 def seed_events(db: Session):
-    if db.scalar(select(Event.id).limit(1)) is not None:
+    if db.scalar(select(Event.id).where(~Event.feed.has()).limit(1)) is not None:
         return
     now = datetime.now(timezone.utc)
     # Always seed a future Sunday; persisted fixtures never silently reset.

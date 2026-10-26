@@ -23,7 +23,7 @@ export default defineConfig({
     {
       command: `"${backend}/.venv/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port 8001`,
       cwd: backend,
-      env: { DATABASE_URL: `sqlite:///${join(tmpdir(), `sideline-e2e-${process.pid}.db`)}` },
+      env: { DATABASE_URL: `sqlite:///${join(tmpdir(), `sideline-e2e-${process.pid}.db`)}`, NFL_DATA_MODE: 'demo' },
       url: 'http://127.0.0.1:8001/api/health',
       reuseExistingServer: false,
     },
