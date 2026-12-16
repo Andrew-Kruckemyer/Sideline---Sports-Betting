@@ -20,6 +20,7 @@
 .game-prediction > span { font-size: 7px; color: #a2b68e; letter-spacing: 1.2px; }
 .game-prediction > div { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-top: 8px; }
 .game-prediction strong { font-weight: 500; }
+.game-prediction .model-pick { display: block; color: #c5f277; font-size: 11px; }
 .game-prediction .probability-track { height: 4px; overflow: hidden; gap: 2px; border-radius: 3px; margin-block: 10px; }
 .pregame-context { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 9px 0 12px; color: #aebda3; }
 .pregame-context p { display: flex; flex-direction: column; gap: 3px; font-size: 9px; }
@@ -142,6 +143,7 @@ input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .game-meta > span:last-child { font-size: 6px; letter-spacing: 1px; }
 .meta-dot { color: #66775d; margin-inline: 1px; }
 .game-grid { display: grid; grid-template-columns: minmax(140px, 1fr) repeat(3, minmax(62px, 85px)); gap: 8px; align-items: center; }
+.game-grid.moneyline-grid { grid-template-columns: minmax(0, 1fr) minmax(72px, 22%); }
 .market-head { color: #84917d; font-size: 8px; margin-bottom: 10px; }
 .market-head > span:not(:first-child) { text-align: center; }
 .market-head > span:first-child { letter-spacing: .3px; }
@@ -323,3 +325,10 @@ input::-webkit-inner-spin-button { -webkit-appearance: none; }
   .slip-content { scrollbar-gutter: auto; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+
+.slip-leg + .slip-leg { margin-top: 12px; border-top: 1px solid #343e2e; padding-top: 10px; }
+.slip-probabilities { margin: 12px 0; }
+.slip-note { color: #a8b1a3; margin: 8px 0 0; font-size: 12px; line-height: 1.45; }
+.slip-copy { width: 100%; justify-content: center; margin-top: 10px; }
+.slip-copy-text { width: 100%; margin-top: 8px; color: inherit; background: transparent; }
+.total-return strong { overflow-wrap: anywhere; text-align: right; }

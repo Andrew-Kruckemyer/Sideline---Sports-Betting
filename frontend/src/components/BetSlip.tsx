@@ -1,119 +1,109 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, LoaderCircle, Ticket, Trash2, X } from 'lucide-react'
-import { api } from '../api'
-import { marketName, money, odds } from '../format'
-import type { ParlayQuote, Quote, Selection } from '../types'
+import { useState } from 'react'
+import { ArrowUpRight, Copy, Ticket, Trash2, X } from 'lucide-react'
+import { gameDate, gameTime, marketName, odds } from '../format'
+import { copySummary, draftKingsSlipUrl, formatCents, percent, slipPrice, stakeCents } from '../slip'
+import type { Selection } from '../types'
 
 interface Props {
   selections: Selection[]
-  balance: number
   onRemove: (id: number) => void
   onClear: () => void
-  onPlace: (selection: Selection, stake: string, requestId: string) => Promise<void>
-  onPlaceParlay: (selections: Selection[], stake: string, requestId: string) => Promise<void>
   drawerOpen: boolean
   isCompact: boolean
   onClose: () => void
 }
 
-function SlipItem({ selection, balance, onRemove, onPlace }: Pick<Props, 'balance' | 'onRemove' | 'onPlace'> & { selection: Selection }) {
-  const [stake, setStake] = useState('')
-  const [quote, setQuote] = useState<Quote | null>(null)
-  const [error, setError] = useState('')
-  const [placing, setPlacing] = useState(false)
-  const [quoting, setQuoting] = useState(false)
-  const requestId = useRef(crypto.randomUUID())
+function Pick({ selection, onRemove }: { selection: Selection; onRemove: Props['onRemove'] }) {
   const { game, outcome } = selection
-  const validStake = /^\d+(\.\d{1,2})?$/.test(stake) && Number(stake) > 0 && Number(stake) <= 1_000_000
-  const tooLarge = Number(stake) * 100 > balance
-
-  useEffect(() => {
-    let cancelled = false
-    setQuote(null)
-    setError('')
-    setQuoting(validStake)
-    if (!validStake) return
-    const timer = setTimeout(() => {
-      api.quote(outcome.id, stake, outcome.odds).then(value => { if (!cancelled) setQuote(value) })
-        .catch((err: Error) => { if (!cancelled) setError(err.message) })
-        .finally(() => { if (!cancelled) setQuoting(false) })
-    }, 250)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [stake, outcome.id, validStake])
-
-  function changeStake(value: string) {
-    setQuote(null)
-    requestId.current = crypto.randomUUID()
-    setStake(value)
-  }
-  async function submit() {
-    setPlacing(true)
-    setError('')
-    try { await onPlace(selection, stake, requestId.current) }
-    catch (err) { setError(err instanceof Error ? err.message : 'Unable to place bet.') }
-    finally { setPlacing(false) }
-  }
-
-  return <div className="slip-item">
-    <div className="flex items-center justify-between gap-2"><span className="eyebrow">{marketName[outcome.market]}</span><button className="icon-button" aria-label={`Remove ${outcome.label}`} disabled={placing} onClick={() => onRemove(outcome.id)}><X size={15} /></button></div>
-    <div className="slip-pick"><strong>{outcome.label}</strong><b>{odds(outcome.odds)}</b></div>
-    <p className="slip-matchup">{game.away_abbr} @ {game.home_abbr} <span>· NFL</span></p>
-    <label className="input-label" htmlFor={`stake-${outcome.id}`}>Virtual wager</label>
-    <div className="wager-input"><span>$</span><input id={`stake-${outcome.id}`} inputMode="decimal" type="text" autoComplete="off" placeholder="0.00" value={stake} disabled={placing} onChange={e => changeStake(e.target.value)} /><span>USD</span></div>
-    <div className="quick-stakes">{[25, 50, 100].map(amount => <button key={amount} disabled={placing} onClick={() => changeStake(String(amount))}>${amount}</button>)}</div>
-    <div className="return-row"><span>Potential profit</span><span>{quote ? money(quote.profit_cents) : '—'}</span></div>
-    <div className="return-row total-return"><span>Total return <small>Includes wager</small></span><strong>{quoting ? <LoaderCircle size={17} className="animate-spin" /> : quote ? money(quote.potential_return_cents) : '$0.00'}</strong></div>
-    {(error || tooLarge || (stake && !validStake)) && <p className="field-error" role="alert">{tooLarge ? 'Wager exceeds your virtual balance.' : error || 'Enter an amount of at least $0.01 with up to two decimal places.'}</p>}
-    <button className="primary-button place-button" disabled={placing || !quote || tooLarge || quoting} onClick={submit}>{placing ? <><LoaderCircle size={16} className="animate-spin" /> Placing bet…</> : <>Place single bet <ArrowUpRight size={17} /></>}</button>
+  const isDraftKings = game.source === 'nflverse' && game.moneyline
+  const line = outcome.line === null ? '' : ` ${outcome.market === 'spread' && Number(outcome.line) > 0 ? '+' : ''}${outcome.line}`
+  return <div className="slip-leg">
+    <div className="flex items-center justify-between gap-2">
+      <span className="eyebrow">{marketName[outcome.market]} · {game.away_abbr} @ {game.home_abbr}</span>
+      <button className="icon-button" aria-label={`Remove ${outcome.label}`} onClick={() => onRemove(outcome.id)}><X size={15} /></button>
+    </div>
+    <div className="slip-pick"><strong>{outcome.label}{line}</strong><b>{odds(outcome.odds)}</b></div>
+    {isDraftKings && <p className="slip-matchup">DraftKings · {gameDate(isDraftKings.book_updated_at)} · {gameTime(isDraftKings.book_updated_at)}</p>}
   </div>
 }
 
-export default function BetSlip(props: Props) {
-  const [mode, setMode] = useState<'single' | 'parlay'>('single')
-  const [stake, setStake] = useState('')
-  const [quote, setQuote] = useState<ParlayQuote | null>(null)
-  const [error, setError] = useState('')
-  const [placing, setPlacing] = useState(false)
-  const [quoting, setQuoting] = useState(false)
-  const requestId = useRef(crypto.randomUUID())
-  const ids = props.selections.map(item => `${item.outcome.id}:${item.outcome.odds}`).join(',')
-  const validStake = /^\d+(\.\d{1,2})?$/.test(stake) && Number(stake) > 0 && Number(stake) <= 1_000_000
-  const tooLarge = Number(stake) * 100 > props.balance
-  const sameGame = new Set(props.selections.map(item => item.game.id)).size !== props.selections.length
-  const validLegs = props.selections.length >= 2 && props.selections.length <= 10 && !sameGame
+function SlipQuote({ selections, parlay, stake, onStake }: {
+  selections: Selection[]; parlay: boolean; stake: string; onStake: (value: string) => void
+}) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle')
+  const inputId = parlay ? 'parlay-stake' : `stake-${selections[0].outcome.id}`
+  const price = slipPrice(selections)
+  const cents = stakeCents(stake)
+  const total = cents === null ? null : price.projectedReturn(cents)
+  const summary = copySummary(selections, parlay)
+  const sportsbook = draftKingsSlipUrl(selections)
+  const compare = price.modelProbability === null ? null : (price.modelProbability - price.breakEven) * 100
 
-  useEffect(() => { requestId.current = crypto.randomUUID() }, [ids])
-
-  useEffect(() => {
-    let cancelled = false
-    setQuote(null)
-    setError('')
-    setQuoting(validLegs && validStake)
-    if (!validLegs || !validStake) return
-    const timer = setTimeout(() => {
-      api.parlayQuote(props.selections, stake).then(value => { if (!cancelled) setQuote(value) })
-        .catch((err: Error) => { if (!cancelled) setError(err.message) })
-        .finally(() => { if (!cancelled) setQuoting(false) })
-    }, 250)
-    return () => { cancelled = true; clearTimeout(timer) }
-    // The odds and IDs identify the quoted slip; a new array on refresh does not change it.
-  }, [ids, stake, validLegs, validStake])
-
-  function changeStake(value: string) { setStake(value); setQuote(null); requestId.current = crypto.randomUUID() }
-  async function submitParlay() {
-    setPlacing(true)
-    setError('')
-    try { await props.onPlaceParlay(props.selections, stake, requestId.current); setStake(''); setQuote(null); requestId.current = crypto.randomUUID() }
-    catch (err) { setError(err instanceof Error ? err.message : 'Unable to place parlay.') }
-    finally { setPlacing(false) }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(summary)
+      setCopyState('copied')
+    } catch {
+      setCopyState('manual')
+    }
   }
-  return <aside className={`bet-slip ${props.drawerOpen ? 'drawer-open' : ''}`} id="bet-slip" role={props.isCompact && props.drawerOpen ? 'dialog' : undefined} aria-modal={props.isCompact && props.drawerOpen ? true : undefined} aria-label={props.isCompact && props.drawerOpen ? 'Bet slip' : undefined}>
-    <div className="slip-title"><div><Ticket size={19} /><h2>Bet slip</h2><span className="count-badge">{props.selections.length}</span></div><div className="slip-actions">{props.selections.length > 0 && <button className="icon-button" onClick={props.onClear} aria-label="Clear bet slip"><Trash2 size={15} /></button>}<button className="icon-button slip-close" onClick={props.onClose} aria-label="Close bet slip"><X size={19} /></button></div></div>
-    <div className="slip-tabs" role="tablist" aria-label="Bet type"><button role="tab" aria-selected={mode === 'single'} className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}><Check size={13} /> Singles</button><button role="tab" aria-selected={mode === 'parlay'} className={mode === 'parlay' ? 'active' : ''} onClick={() => setMode('parlay')}>Parlay</button></div>
+
+  return <>
+    <div className="slip-probabilities">
+      {parlay && <div className="return-row"><span>Combined decimal odds</span><strong>{price.decimal.toFixed(2)}×</strong></div>}
+      <div className="return-row"><span>{parlay ? 'Model chance all legs win' : 'Model win chance'}</span><strong>{price.modelProbability === null ? 'Unavailable' : percent(price.modelProbability)}</strong></div>
+      <div className="return-row"><span>Break-even chance</span><strong>{percent(price.breakEven)}</strong></div>
+      {compare !== null && <div className="return-row"><span>Model vs. break-even</span><strong>{compare > 0 ? '+' : ''}{compare.toFixed(1)} pp</strong></div>}
+      {parlay && price.modelProbability !== null && <p className="slip-note">Assumes game outcomes are independent and excludes ties.</p>}
+      {!parlay && price.modelProbability === null && selections[0].outcome.market !== 'moneyline' && <p className="slip-note">Model probabilities are available for moneylines only.</p>}
+    </div>
+    <label className="input-label" htmlFor={inputId}>Stake to preview</label>
+    <div className="wager-input"><span>$</span><input id={inputId} inputMode="decimal" type="text" autoComplete="off" placeholder="0.00" value={stake} onChange={e => onStake(e.target.value)} /><span>USD</span></div>
+    {stake.trim() && cents === null && <p className="field-error" role="alert">Enter a positive amount with up to two decimal places.</p>}
+    <div className="return-row"><span>Projected profit</span><span>{total === null || cents === null ? '—' : formatCents(total - cents)}</span></div>
+    <div className="return-row total-return"><span>Projected payout <small>Includes stake</small></span><strong>{total === null ? '—' : formatCents(total)}</strong></div>
+    {sportsbook && <a className="primary-button place-button" href={sportsbook} target="_blank" rel="noopener noreferrer">Open in DraftKings <ArrowUpRight size={17} /></a>}
+    <button className="secondary-button slip-copy" onClick={copy}><Copy size={15} /> Copy {parlay ? 'slip' : 'pick'}</button>
+    {copyState === 'copied' && <p className="slip-note" role="status">Copied to clipboard.</p>}
+    {copyState === 'manual' && <textarea className="slip-copy-text" aria-label="Slip text to copy" readOnly value={summary} onFocus={event => event.target.select()} />}
+    {selections.every(({ game }) => game.source === 'nflverse') && <p className="slip-note">{sportsbook ? 'Review the latest odds and payout in DraftKings.' : 'These picks aren’t available for automatic transfer. Copy them to rebuild this slip.'}</p>}
+  </>
+}
+
+export default function BetSlip({ selections, onRemove, onClear, drawerOpen, isCompact, onClose }: Props) {
+  const [parlay, setParlay] = useState(false)
+  const [parlayStake, setParlayStake] = useState('')
+  const [singleStakes, setSingleStakes] = useState<Record<number, string>>({})
+  const sameGame = new Set(selections.map(item => item.game.id)).size !== selections.length
+  const dialog = isCompact && drawerOpen
+  const parlayError = sameGame ? 'Choose one pick per game to preview a parlay.'
+    : selections.length < 2 ? 'Add a pick from another game to preview a parlay.'
+      : selections.length > 10 ? 'Remove picks until the slip has 10 legs or fewer.' : null
+  const parlayKey = selections.map(({ outcome }) => outcome.id).join(',')
+  return <aside className={`bet-slip ${drawerOpen ? 'drawer-open' : ''}`} id="bet-slip" role={dialog ? 'dialog' : undefined} aria-modal={dialog || undefined} aria-label={dialog ? 'Bet slip' : undefined}>
+    <div className="slip-title">
+      <div><Ticket size={19} /><h2>Bet slip</h2><span className="count-badge">{selections.length}</span></div>
+      <div className="slip-actions">
+        {selections.length > 0 && <button className="icon-button" onClick={() => { onClear(); setSingleStakes({}); setParlayStake('') }} aria-label="Clear bet slip"><Trash2 size={15} /></button>}
+        <button className="icon-button slip-close" onClick={onClose} aria-label="Close bet slip"><X size={19} /></button>
+      </div>
+    </div>
+    <div className="slip-tabs" role="group" aria-label="Bet type">
+      <button aria-pressed={!parlay} className={!parlay ? 'active' : ''} onClick={() => setParlay(false)}>Singles</button>
+      <button aria-pressed={parlay} className={parlay ? 'active' : ''} onClick={() => setParlay(true)}>Parlay</button>
+    </div>
     <div className="slip-content">
-    {props.selections.length ? mode === 'single' ? props.selections.map(selection => <SlipItem key={selection.outcome.id} {...props} selection={selection} />) : <div className="slip-item"><p className="muted text-sm">Combine 2–10 picks from different games into one virtual wager.</p>{props.selections.map(({ game, outcome }) => <div key={outcome.id} className="parlay-pick"><div><span className="eyebrow">{marketName[outcome.market]} · {game.away_abbr} @ {game.home_abbr}</span><strong>{outcome.label}</strong></div><b>{odds(outcome.odds)}</b><button className="icon-button" aria-label={`Remove ${outcome.label}`} disabled={placing} onClick={() => props.onRemove(outcome.id)}><X size={15} /></button></div>)}<label className="input-label" htmlFor="parlay-stake">Virtual wager</label><div className="wager-input"><span>$</span><input id="parlay-stake" inputMode="decimal" type="text" autoComplete="off" placeholder="0.00" value={stake} disabled={placing} onChange={e => changeStake(e.target.value)} /><span>USD</span></div><div className="quick-stakes">{[25, 50, 100].map(amount => <button key={amount} disabled={placing} onClick={() => changeStake(String(amount))}>${amount}</button>)}</div><div className="return-row"><span>Combined odds</span><strong>{quote ? `${Number(quote.decimal_odds).toFixed(2)}× (${odds(quote.odds)})` : '—'}</strong></div><div className="return-row"><span>Potential profit</span><span>{quote ? money(quote.profit_cents) : '—'}</span></div><div className="return-row total-return"><span>Total return <small>Includes wager</small></span><strong>{quoting ? <LoaderCircle size={17} className="animate-spin" /> : quote ? money(quote.potential_return_cents) : '$0.00'}</strong></div><p className="muted text-sm">A losing leg loses the parlay. Pushed legs drop out and reduce the return. Maximum total return: $1,000,000.</p>{(error || tooLarge || (stake && !validStake) || sameGame || props.selections.length > 10) && <p className="field-error" role="alert">{tooLarge ? 'Wager exceeds your virtual balance.' : sameGame ? 'Choose only one pick per game.' : props.selections.length > 10 ? 'Parlays can have at most 10 legs.' : error || 'Enter an amount of at least $0.01 with up to two decimal places.'}</p>}<button className="primary-button place-button" disabled={placing || !quote || tooLarge || quoting || !validLegs} onClick={submitParlay}>{placing ? <><LoaderCircle size={16} className="animate-spin" /> Placing parlay…</> : <>Place parlay <ArrowUpRight size={17} /></>}</button></div> : <div className="empty-slip"><div className="ticket-illustration"><Ticket size={35} strokeWidth={1.2} /></div><h3>Your next pick starts here</h3><p>Select any odds to add a pick.<br />Then back it with virtual cash.</p><div className="empty-slip-dots"><span /><span /><span /></div></div>}
-    <div className="slip-footer"><span className="status-dot" /><span>Virtual money. Real game-day energy.</span></div>
-    <div className="how-it-works"><span className="eyebrow">THE PLAYBOOK</span><h3>A little practice.<br />A lot of possibility.</h3><ol><li><span>01</span> Find your matchup</li><li><span>02</span> Pick your odds & wager</li><li><span>03</span> Track your result</li></ol></div>
+      {selections.length === 0 ? <div className="empty-slip">
+        <div className="ticket-illustration"><Ticket size={35} strokeWidth={1.2} /></div>
+        <h3>Your slip is empty</h3><p>Select odds on the board to add a pick.</p>
+      </div> : parlay ? <div className="slip-item">
+        {selections.map(selection => <Pick key={selection.outcome.id} selection={selection} onRemove={onRemove} />)}
+        {parlayError ? <p className="slip-note" role="status">{parlayError}</p> : <SlipQuote key={parlayKey} selections={selections} parlay stake={parlayStake} onStake={setParlayStake} />}
+      </div> : selections.map(selection => <div key={selection.outcome.id} className="slip-item">
+        <Pick selection={selection} onRemove={onRemove} />
+        <SlipQuote selections={[selection]} parlay={false} stake={singleStakes[selection.outcome.id] ?? ''}
+          onStake={value => setSingleStakes(current => ({ ...current, [selection.outcome.id]: value }))} />
+      </div>)}
     </div>
   </aside>
 }

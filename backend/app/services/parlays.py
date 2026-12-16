@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Event, Outcome, Parlay, ParlayLeg, User, utcnow
 from ..schemas import ParlayWagerIn, PlaceParlayIn
-from .betting import is_open, result_for
+from .betting import is_offer_open, result_for
 
 MAX_RETURN_CENTS = 100_000_000  # $1,000,000 total virtual return, disclosed in the slip.
 
@@ -51,7 +51,7 @@ def selections(db: Session, wager: ParlayWagerIn) -> list[Outcome]:
 
 def validate_prices(outcomes: list[Outcome], wager: ParlayWagerIn):
     for outcome, leg in zip(outcomes, wager.legs):
-        if not is_open(outcome.event):
+        if not is_offer_open(outcome):
             raise HTTPException(409, f"{outcome.event.away_abbr} @ {outcome.event.home_abbr} is closed or awaiting fresh data.")
         if outcome.odds != leg.expected_odds:
             raise HTTPException(409, "A parlay price changed. Remove the affected pick and add it again.")
@@ -100,7 +100,7 @@ def place_parlay(db: Session, user: User, wager: PlaceParlayIn) -> Parlay:
     for outcome in outcomes:
         db.refresh(outcome)
         db.refresh(outcome.event)
-        db.expire(outcome.event, ["feed", "prediction"])
+        db.expire(outcome.event, ["feed", "prediction", "moneyline"])
     try:
         validate_prices(outcomes, wager)
         quoted = quote_for(outcomes, wager)

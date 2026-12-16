@@ -1,8 +1,8 @@
 # Sideline
 
-A React/TypeScript + Tailwind virtual sportsbook with a FastAPI/SQLAlchemy backend. Every browser demo account starts with **$10,000 of virtual funds**. The live board now uses licensed **nflverse schedules/results and a custom NFL winner model**, replacing the direct ESPN feed and fixed filler moneylines.
+An NFL picks and payout calculator built with React, TypeScript, Tailwind, FastAPI, and SQLAlchemy. The board shows nflverse results, Sideline's winner picks and probabilities, and DraftKings moneylines supplied by The Odds API.
 
-No payments, purchasable credits, cashouts, cryptocurrency, or valuable prizes. Model estimates are experimental and are not bookmaker odds.
+Sideline previews payouts for any positive stake with up to two decimal places. Users can review their picks in DraftKings, which handles wager placement.
 
 ## Run locally on your Mac
 
@@ -26,7 +26,7 @@ Open **http://127.0.0.1:5173**. API docs: **http://127.0.0.1:8000/docs**. Keep b
 
 The first live startup downloads historical licensed datasets and trains the model in a background task. Allow time for the first load. Later starts reuse downloaded history and the latest saved model. A startup/network failure never substitutes filler prices.
 
-Use the same browser and hostname to keep the same demo account. Clearing its HttpOnly cookie starts a new account; balances and wagers themselves are persisted in the database.
+The browser remembers the picks in your slip on the same hostname. The board and slip use the latest available schedule and prices on refresh.
 
 ## What the winner model does
 
@@ -37,7 +37,7 @@ Use the same browser and hostname to keep the same demo account. Clearing its Ht
 3. **Select:** compare an Elo baseline, regularized base logistic models, and injury/QB logistic models at four regularization strengths on the season immediately before the test season. Choose the lowest validation Brier score.
 4. **Test:** evaluate the selected configuration on the most recent completed season, excluded from model/parameter selection. Training means and scales use only the training partition. Earlier results within the test season update rolling features/Elo for subsequent games, while fitted classifier weights remain fixed throughout the test.
 5. **Refit:** after recording the held-out report, fit the selected configuration on all available eligible completed games, including the current season, for upcoming predictions.
-6. **Serve:** save a versioned JSON model, probabilities, virtual American odds, and data cutoffs. The enriched model is used only when both teams have a current game-week injury report; otherwise the base model supplies the probability. No pickle deserialization is used. Models and raw data are ignored by Git and regenerated locally.
+6. **Serve:** save a versioned JSON model, probabilities, and data cutoffs. The enriched model is used only when both teams have a current game-week injury report; otherwise the base model supplies the probability. The board suggests the team with the higher probability. Models and raw data are ignored by Git and regenerated locally.
 
 As a conservative date-level rule, features for a game use only strictly earlier game dates. Results from the current UTC date are excluded until the next date. The system does not ingest the matchup's own results or its own postgame statistics into its prediction, and market moneylines/spreads/totals are never predictors. Tied games update Elo as draws but are excluded from binary classifier fitting and probability metrics. Moneyline probabilities are conditional on a decisive result; tied final scores refund virtual wagers.
 
@@ -61,15 +61,19 @@ Historical public files include corrections and revisions, not archived snapshot
 
 The direct ESPN client and URLs have been removed. Existing fixtures are reconciled to the licensed schedule using identifiers and matchup/week metadata, preserving event IDs, bets, and balances. Unmatched legacy fixtures leave the active board; pending virtual wagers on those retired fixtures are refunded once. Existing settled bet audit records are retained. Provider corrections do not regrade already settled bets automatically.
 
-## Betting workflow
+## Building a slip
 
-Add picks to the slip and choose **Singles** for separate wagers or **Parlay** to combine 2–10 picks from different games into one wager. Review the backend quote before placing it. On mobile, **View bet slip** jumps to the slip. Same-game parlays are not supported.
+To load DraftKings moneylines, get an API key from [The Odds API](https://the-odds-api.com/). Put `ODDS_API_KEY=<your key>` in `backend/.env` and start Uvicorn with `--env-file .env` from `backend/`. Sideline fetches pregame moneylines at most every two hours while NFL fixtures are scheduled. Each refresh also requests DraftKings outcome IDs for the slip links. The board shows when the last quote was checked and closes the offer when a successful refresh removes it, the quote expires, or the game reaches kickoff. The schedule, results, and winner model are available without a key.
 
-The model probability remains separate from the offered price. By default, the backend adds a **4% virtual overround** across both moneyline sides before rounding to integer American odds. Set `VIRTUAL_OVERROUND` between `0` and `0.05` to change it. This is a configurable pricing margin, not a connection to DraftKings or another bookmaker. Wager profit is computed on the backend with Decimal and rounded to cents. A single win returns the wager plus profit; a loss returns zero; a tie refunds the wager. Parlay payouts multiply the decimal equivalents of each leg’s offered American odds, with one cent rounding at the final return. One losing leg loses the parlay; pushed or cancelled legs are removed from the multiplier, and an all-void parlay refunds the stake. The maximum parlay total return is $1,000,000 in virtual funds. Bets settle when published final results arrive or when demo scores are simulated.
+Select a completed week in the Season week menu to open its Results. Completed games show any DraftKings prices saved before kickoff.
 
-The client sends the odds it reviewed. The backend reacquires the event lock, refreshes the selection, and rejects a changed/unconfirmed live price before deducting money. Accepted wagers keep their original odds and potential payout after future model updates. An additive `bet_model_snapshots` record stores the model version, probability, and data cutoff at single-bet acceptance. Parlay legs store the same model provenance with their accepted prices.
+Add picks to the slip and choose **Singles** for individual payouts or **Parlay** to combine 2–10 picks from different games. On mobile, **View bet slip** opens a drawer. Enter a hypothetical stake to preview profit and total payout. Parlay payouts multiply the decimal equivalents of each leg’s American odds and round once to the nearest cent.
 
-Database transactions, conditional balance debits, request idempotency keys, and one-time settlement transitions prevent overdrafts, duplicate charges, and repeated payouts. Pending wagers are visible in **My Bets → Active** and graded wagers in **Completed**.
+The slip compares the model win probability with the break-even probability implied by the posted payout. A parlay model probability multiplies its moneyline probabilities, assuming independent games. The model excludes ties, and a combined model estimate requires a prediction for each leg. Spread and total probabilities are unavailable.
+
+**Open in DraftKings** uses the feed’s DraftKings outcome IDs to request a prefilled slip. Users review current odds, eligibility, and payout in DraftKings. **Copy slip** keeps the matchup, market, selection, and displayed odds available when an outcome link is missing.
+
+Existing virtual bet records and their API endpoints are retained for compatibility.
 
 ## Project structure and communication
 
@@ -94,12 +98,13 @@ frontend/src/
   App.tsx                    Shared state, navigation, periodic refresh
   api.ts, types.ts           Typed HTTP client and response shapes
   components/ModelPanel.tsx  Model cutoffs, held-out results, inputs, limitations
-  components/GameCard.tsx    Win probabilities, virtual moneylines, QB/weather context
-  components/BetSlip.tsx     Single/parlay mode, backend quotes and placement
-  pages/                     Sportsbook, My Bets, demo Simulator
+  components/GameCard.tsx    Win probabilities, DraftKings moneylines, QB/weather context
+  components/BetSlip.tsx     Single/parlay preview and DraftKings links
+  slip.ts                    Payout estimates, probability comparisons, link formatting
+  pages/Sportsbook.tsx       NFL game board
 ```
 
-React calls FastAPI through Vite's `/api` proxy. A background worker fetches licensed data, updates model predictions, stores forecast snapshots, and persists prices/results through SQLAlchemy. The betting and parlay services are the sole authority for funds and grading. The browser never trains a model or calculates authoritative payouts. The new event-context and weather-snapshot tables are additive. Restart FastAPI after updating the code; startup creates them and preserves existing accounts and bets. Then reload the browser page.
+React calls FastAPI through Vite's `/api` proxy. A background worker fetches licensed data, updates model predictions, stores forecast snapshots, and persists prices/results through SQLAlchemy. The browser computes projected payouts from the feed prices. Restart FastAPI after updating the code to create the additive DraftKings outcome ID table and refresh the odds feed, then reload the browser.
 
 ## Train manually or offline
 
@@ -131,7 +136,7 @@ The first command replays 2021–2025 using the cached nflverse CSVs. It trains 
 
 By default it writes three files under `backend/data/evaluation/historical/`: `report.json` with per-season metrics, coverage, and SHA-256 fingerprints of the cached data, `predictions.csv` with per-game outputs and model versions, and `calibration.svg`. Use `--output` to save a separate run. Required CSVs must already be cached. Historical injury publication times are unknown, and scheduled QB values can be revised after kickoff. Treat this replay as exploratory, including the 2024 and 2025 seasons used in prior development.
 
-The second command grades the prospective forecasts saved by the live backend. At the first successful live model refresh, the backend prepares comparison models fitted to earlier seasons. For each game, it retains the latest pair the running backend observes between 70 and 60 minutes before kickoff. The record includes both probabilities, model versions, input values, and when the source snapshot was checked. A missed window is skipped and a superseded kickoff is excluded. Keep the live API running during the window, even if no browser is open. The report updates when published final scores reach SQLite. This experiment runs separately from the model that posts virtual prices.
+The second command grades the prospective forecasts saved by the live backend. At the first successful live model refresh, the backend prepares comparison models fitted to earlier seasons. For each game, it retains the latest pair the running backend observes between 70 and 60 minutes before kickoff. The record includes both probabilities, model versions, input values, and when the source snapshot was checked. A missed window is skipped and a superseded kickoff is excluded. Keep the live API running during the window, even if no browser is open. The report updates when published final scores reach SQLite. This experiment runs separately from the model used on the NFL board.
 
 ## Offline demo, configuration, PostgreSQL
 
@@ -149,7 +154,7 @@ Optional environment variables are in `backend/.env.example`. Export them, or pa
 | --- | --- | --- |
 | `NFL_DATA_MODE` | `live` | Licensed real fixtures/model estimates or fictional demo |
 | `NFL_DATA_DIR` | `backend/data/nflverse` | CSV cache and JSON models |
-| `VIRTUAL_OVERROUND` | `0.04` | Total virtual moneyline margin; allowed range 0–0.05 |
+| `ODDS_API_KEY` | Unset | Enables DraftKings pregame moneylines through The Odds API |
 | `DATABASE_URL` | Absolute `backend/sportsbook.db` path | SQLAlchemy connection |
 | `CORS_ORIGINS` | Local frontend origins on port 5173 | Allowed browser origins |
 | `COOKIE_SECURE` | `false` | Set true with HTTPS |
@@ -170,7 +175,7 @@ npm run test:e2e
 
 Backend tests use isolated temporary databases and synthetic data; they do not require network access. They test parlay placement, idempotency, push reduction, one-time payout, prior-game-only features, same-day exclusion, no test-season influence on model selection, market-odds exclusion, virtual margin conversion, injury/QB fallback, weather snapshots, legacy migration, balance/payout integrity, and stale-price rejection. A dependency-level TestClient deprecation warning may appear.
 
-Browser tests require Google Chrome and `backend/.venv`. They run isolated servers on ports 8001/5174, testing desktop/mobile layouts, the model-probability display, week filters, outages, and complete single/parlay demo wager and settlement flows. Test screenshots live under ignored `frontend/test-results/`. The frontend build includes strict TypeScript checks.
+Browser tests require Google Chrome and `backend/.venv`. They run isolated servers on ports 8001/5174, testing desktop/mobile layouts, the model-probability display, week filters, outages, stake previews, parlay probability comparisons, and DraftKings handoff and copy behavior. Test screenshots live under ignored `frontend/test-results/`. The frontend build includes strict TypeScript checks.
 
 ## Scope
 

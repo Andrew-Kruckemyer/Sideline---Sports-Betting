@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import JSON, CheckConstraint, DateTime, Float, ForeignKey, Integer, Numeric, String, UniqueConstraint
@@ -9,6 +9,10 @@ from .database import Base
 
 def utcnow():
     return datetime.now(timezone.utc)
+
+
+def as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 class User(Base):
@@ -39,6 +43,7 @@ class Event(Base):
     schedule: Mapped["EventSchedule | None"] = relationship(lazy="selectin")
     prediction: Mapped["EventPrediction | None"] = relationship(lazy="selectin", cascade="all, delete-orphan", single_parent=True)
     context: Mapped["EventContext | None"] = relationship(lazy="selectin", cascade="all, delete-orphan", single_parent=True)
+    moneyline: Mapped["DraftKingsMoneyline | None"] = relationship(lazy="selectin", cascade="all, delete-orphan", single_parent=True)
 
     @property
     def source(self) -> str:
@@ -51,6 +56,14 @@ class Event(Base):
     @property
     def scores_updated_at(self) -> datetime | None:
         return self.feed.synced_at if self.feed else None
+
+    @property
+    def board_outcomes(self) -> list["Outcome"]:
+        if not self.feed:
+            return self.outcomes
+        if self.source == "nflverse" and self.moneyline and as_utc(self.starts_at) == as_utc(self.moneyline.kickoff_at):
+            return [outcome for outcome in self.outcomes if outcome.market == "moneyline"]
+        return []
 
 
 class EventFeed(Base):
@@ -86,6 +99,34 @@ class EventPrediction(Base):
     data_through: Mapped[str] = mapped_column(String(10))
     stats_through: Mapped[str | None] = mapped_column(String(10))
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DraftKingsMoneyline(Base):
+    """Provenance for the last pregame DraftKings prices saved on an event."""
+    __tablename__ = "draftkings_moneylines"
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    provider_event_id: Mapped[str] = mapped_column(String(64))
+    kickoff_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    book_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    available: Mapped[bool] = mapped_column(default=True)
+
+    links: Mapped["DraftKingsMoneylineLinks | None"] = relationship(lazy="selectin", cascade="all, delete-orphan", single_parent=True)
+
+    @property
+    def expires_at(self) -> datetime:
+        # Allow one 5-minute schedule poll plus some slack after a two-hour price refresh.
+        return as_utc(self.checked_at) + timedelta(minutes=135)
+
+
+class DraftKingsMoneylineLinks(Base):
+    """Provider outcome IDs for the current price snapshot."""
+    __tablename__ = "draftkings_moneyline_links"
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("draftkings_moneylines.event_id"), primary_key=True)
+    home_id: Mapped[str | None] = mapped_column(String(64))
+    away_id: Mapped[str | None] = mapped_column(String(64))
 
 
 class EventContext(Base):

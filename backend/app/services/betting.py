@@ -1,5 +1,5 @@
 """All authoritative money, placement, and settlement rules live here."""
-from datetime import timedelta, timezone
+from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import Bet, BetModelSnapshot, Event, Outcome, User, utcnow
+from ..models import Bet, BetModelSnapshot, Event, Outcome, User, as_utc, utcnow
 from ..schemas import PlaceBetIn, WagerIn
 
 
@@ -19,25 +19,26 @@ def potential_return(stake_cents: int, odds: int) -> int:
     return stake_cents + int(profit)
 
 
-def is_open(event: Event) -> bool:
-    starts = event.starts_at.replace(tzinfo=timezone.utc) if event.starts_at.tzinfo is None else event.starts_at
-    if event.feed:
-        if event.source != "nflverse" or event.prediction is None:
-            return False
-        if event.prediction.data_through < (utcnow().date() - timedelta(days=14)).isoformat():
-            return False
-        synced = event.feed.synced_at
-        synced = synced.replace(tzinfo=timezone.utc) if synced.tzinfo is None else synced
-        if synced < utcnow() - timedelta(minutes=15):
-            return False
-    return event.status == "scheduled" and starts > utcnow()
+def is_offer_open(outcome: Outcome) -> bool:
+    event, now = outcome.event, utcnow()
+    if event.status != "scheduled" or as_utc(event.starts_at) <= now:
+        return False
+    if not event.feed:
+        return True
+    market = event.moneyline
+    return bool(
+        event.source == "nflverse" and outcome.market == "moneyline"
+        and outcome.side in ("home", "away") and market and market.available
+        and as_utc(market.kickoff_at) == as_utc(event.starts_at) and market.expires_at > now
+        and as_utc(event.feed.synced_at) > now - timedelta(minutes=15)
+    )
 
 
 def quote(db: Session, wager: WagerIn) -> dict:
     outcome = db.get(Outcome, wager.outcome_id)
     if outcome is None:
         raise HTTPException(404, "Selection not found.")
-    if not is_open(outcome.event):
+    if not is_offer_open(outcome):
         raise HTTPException(409, "This game is closed for betting.")
     if wager.expected_odds is not None and wager.expected_odds != outcome.odds:
         raise HTTPException(409, "Odds changed. Remove this pick and add it again to review the new price.")
@@ -60,7 +61,7 @@ def place_bet(db: Session, user: User, wager: PlaceBetIn) -> Bet:
     outcome = db.get(Outcome, wager.outcome_id)
     if not outcome:
         raise HTTPException(404, "Selection not found.")
-    if not is_open(outcome.event):
+    if not is_offer_open(outcome):
         raise HTTPException(409, "This game is closed for betting or awaiting a fresh score update.")
     # The event write serializes placement with settlement on SQLite and PostgreSQL.
     locked = db.execute(update(Event).where(
@@ -71,7 +72,8 @@ def place_bet(db: Session, user: User, wager: PlaceBetIn) -> Bet:
         raise HTTPException(409, "This game is closed for betting.")
     # Read the feed metadata again after acquiring the game lock.
     db.refresh(outcome.event)
-    if not is_open(outcome.event):
+    db.expire(outcome.event, ["feed", "prediction", "moneyline"])
+    if not is_offer_open(outcome):
         db.rollback()
         raise HTTPException(409, "This game is awaiting a fresh score update.")
     # A concurrent retry may have committed while this request waited for the lock.
@@ -79,7 +81,7 @@ def place_bet(db: Session, user: User, wager: PlaceBetIn) -> Bet:
     if previous:
         db.rollback()
         return previous
-    # Model refresh shares the event lock; refresh the selection before accepting a price.
+    # Price refresh shares the event lock; refresh the selection before accepting a price.
     db.refresh(outcome)
     if outcome.event.feed and wager.expected_odds != outcome.odds:
         db.rollback()

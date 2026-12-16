@@ -14,10 +14,12 @@ Publisher's licensing guidance: https://github.com/nflverse#licensing
 
 Stadium coordinates are drawn from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) (CC0). Outdoor US game forecasts come from the open [National Weather Service API](https://www.weather.gov/documentation/services-web-api). The app archives each retrieved kickoff forecast with its source URL and retrieval time. Forecasts are displayed for context and are not winner-model inputs.
 
-Changes: team abbreviations are normalized; prior games are aggregated into rolling features and Elo ratings; game-week injury status counts and schedule-listed QB changes are added to the evaluated winner model; probabilities are converted into American odds with a configurable virtual margin. These transformations and predictions are Sideline's work. The injury rows do not have publication timestamps, and historical releases can be revised, so the backtest is not a full point-in-time audit. Schedule-listed QBs are projected, not confirmed starters. No endorsement or affiliation with nflverse, the NFL, NWS, Wikidata, or any team is implied.
+Sideline displays DraftKings pregame moneylines obtained through [The Odds API](https://the-odds-api.com/sports/nfl-odds.html) under the provider's [terms](https://the-odds-api.com/terms-and-conditions.html). Prices are matched to nflverse games by teams and kickoff and saved with their timestamps. The model is trained separately from these prices. DraftKings identifies the source of the market prices.
+
+Sideline normalizes team abbreviations, aggregates prior games into rolling features and Elo ratings, and adds game-week injury statuses and schedule-listed QB changes to the winner model. The injury rows lack publication timestamps, and historical releases can be revised. Schedule-listed QBs are projections.
 
 Raw downloads, source URLs, content hashes, HTTP metadata, and retrieval times are stored in the ignored `backend/data/nflverse/` directory. Model outputs include version identifiers and training-data cutoffs. Raw datasets and generated artifacts are not committed by default.
 
-No FTN / share-alike datasets, direct ESPN requests, bookmaker market feed, player images, or third-party team logos are used by this pipeline. A legacy ESPN identifier contained in nflverse's published schedule is used solely to match existing database records; the application does not contact ESPN.
+A legacy ESPN identifier contained in nflverse's published schedule is used solely to match existing database records.
 
 This records the published dataset licenses, not a legal warranty concerning every upstream right or every use of the application.

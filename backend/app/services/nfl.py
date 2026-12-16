@@ -9,10 +9,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from ..models import Event, EventContext, EventFeed, EventPrediction, EventSchedule, Outcome, utcnow
+from ..models import Event, EventContext, EventFeed, EventPrediction, EventSchedule, utcnow
 from ..predictions.data import canonical, schedules
 from ..predictions.runtime import PredictionEngine
 from .betting import settle_event
+from .draftkings import DraftKingsFeed, MoneylineBatch, apply_moneyline
 from .forecast_evaluation import capture_comparisons
 from .weather import WeatherService, refresh_forecasts
 
@@ -118,7 +119,8 @@ def parse_game(row: dict, now: datetime) -> NFLGame:
                    row.get('stadium') or None, row.get('roof') or None)
 
 
-def apply_games(db: Session, games: list[NFLGame], now: datetime, predictor: PredictionEngine | None = None) -> None:
+def apply_games(db: Session, games: list[NFLGame], now: datetime, predictor: PredictionEngine | None = None,
+                moneylines: MoneylineBatch | None = None) -> None:
     """Reconcile old IDs and save scores, predictions, and payouts atomically."""
     for game in games:
         feed = db.scalar(select(EventFeed).where(EventFeed.external_id == game.external_id))
@@ -182,15 +184,10 @@ def apply_games(db: Session, games: list[NFLGame], now: datetime, predictor: Pre
                     setattr(event.prediction, attr, prediction[attr])
                 event.prediction.generated_at = now
                 event.context.injury_reports_available = prediction.get('injury_available', False)
-                for side in ('away', 'home'):
-                    outcome = next((item for item in event.outcomes if item.market == 'moneyline' and item.side == side), None)
-                    if outcome is None:
-                        outcome = Outcome(market='moneyline', side=side, label=getattr(game, f'{side}_team'), odds=prediction[f'{side}_odds'])
-                        event.outcomes.append(outcome)
-                    outcome.odds = prediction[f'{side}_odds']
             elif event.status == 'scheduled':
-                # Stored historical odds are retained for audits but cannot be offered as filler.
                 event.prediction = None
+            if event.status == 'scheduled' and moneylines is not None:
+                apply_moneyline(event, game, moneylines)
     db.commit()
 
 
@@ -211,6 +208,7 @@ class NFLFeed:
         self.error: str | None = None
         self.stop = asyncio.Event()
         self.predictor = PredictionEngine()
+        self.draftkings = DraftKingsFeed()
         self.weather = WeatherService()
 
     def status(self) -> dict:
@@ -219,24 +217,27 @@ class NFLFeed:
                 'last_success': self.last_success,
                 'state': 'demo' if self.mode == 'demo' else 'delayed' if self.error or stale else 'ready',
                 'message': self.error, 'poll_seconds': POLL_SECONDS,
-                'odds_model': self.predictor.status(), 'license': 'CC BY 4.0',
+                'odds_model': self.predictor.status(), 'draftkings': self.draftkings.status(), 'license': 'CC BY 4.0',
                 'attribution_url': 'https://github.com/nflverse/nflverse-data'}
 
     def sync(self):
         try:
-            now = utcnow()
             rows = schedules(refresh=True)
             schedule_checked_at = utcnow()
             self.predictor.refresh(rows)
+            now = utcnow()
             season = now.year if now.month >= 7 else now.year - 1
             # Reconcile all current-season games, not just a moving seven-day window.
             games = [parse_game(row, now) for row in rows if int(row['season']) == season]
             if not games:
                 raise ValueError('No published current-season schedule')
+            moneylines = self.draftkings.refresh(now) if any(game.status == 'scheduled' for game in games) else None
             with self.factory() as db:
-                apply_games(db, games, now, self.predictor)
+                apply_games(db, games, now, self.predictor, moneylines)
                 # Only retire unmatched records after a successful complete import.
                 retire_legacy(db)
+            if moneylines is not None:
+                self.draftkings.last_success, self.draftkings.error = moneylines.checked_at, None
             self.last_success, self.error = now, None
             try:
                 capture_comparisons(self.factory, games, self.predictor.artifact, schedule_checked_at)

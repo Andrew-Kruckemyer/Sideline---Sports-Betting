@@ -63,6 +63,24 @@ class ContextOut(ORMModel):
         return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
 
 
+class MoneylineLinksOut(ORMModel):
+    home_id: str | None
+    away_id: str | None
+
+
+class MoneylineOut(ORMModel):
+    checked_at: datetime
+    book_updated_at: datetime
+    expires_at: datetime
+    available: bool
+    links: MoneylineLinksOut | None = None
+
+    @field_validator("checked_at", "book_updated_at")
+    @classmethod
+    def utc_prices(cls, value):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
 class EventOut(ORMModel):
     id: int
     sport: str
@@ -76,13 +94,14 @@ class EventOut(ORMModel):
     status: str
     away_score: int | None
     home_score: int | None
-    outcomes: list[OutcomeOut]
+    outcomes: list[OutcomeOut] = Field(validation_alias="board_outcomes")
     source: Literal["demo", "nflverse", "legacy"]
     status_detail: str | None
     scores_updated_at: datetime | None
     schedule: ScheduleOut | None
     prediction: PredictionOut | None
     context: ContextOut | None
+    moneyline: MoneylineOut | None
 
     @field_validator("starts_at", "scores_updated_at")
     @classmethod

@@ -25,6 +25,7 @@ export interface Game {
   away_score: number | null
   home_score: number | null
   outcomes: Outcome[]
+  moneyline?: { checked_at: string; book_updated_at: string; expires_at: string; available: boolean; links?: { home_id: string | null; away_id: string | null } | null } | null
   prediction?: { home_probability: number; model_version: string; data_through: string; stats_through: string | null; generated_at: string } | null
   context?: { home_qb_name: string | null; away_qb_name: string | null; injury_reports_available: boolean; stadium: string | null; roof: string | null; weather_temp_f: number | null; weather_wind_mph: number | null; weather_precip_pct: number | null; weather_summary: string | null; weather_fetched_at: string | null; weather_forecast_for: string | null } | null
 }
@@ -60,6 +61,7 @@ export interface FeedStatus {
   message: string | null
   poll_seconds: number
   odds_model?: ModelStatus
+  draftkings?: { state: 'unconfigured' | 'waiting' | 'ready' | 'delayed'; message?: string; last_success?: string }
 }
 
 export interface ModelMetrics { games: number; accuracy: number; brier: number; log_loss: number }
@@ -71,6 +73,5 @@ export interface ModelStatus {
   results_through?: string
   stats_through?: string | null
   training_games?: number
-  virtual_overround?: number
   report?: { selected: string; test_season: number; test: ModelMetrics; elo_test: ModelMetrics; home_rate_baseline_test: ModelMetrics; limitations: string[]; current_season_monitor?: ModelMetrics }
 }
