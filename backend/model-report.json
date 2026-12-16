@@ -1,0 +1,155 @@
+{
+  "name": "Sideline NFL Winner v2",
+  "version": "b804ea88ca71",
+  "training_games": 2897,
+  "results_through": "2026-11-09",
+  "stats_through": "2026-11-09",
+  "report": {
+    "validation_season": 2024,
+    "test_season": 2025,
+    "selected": "injury + QB logistic C=0.03",
+    "validation": [
+      {
+        "candidate": "elo",
+        "games": 285,
+        "accuracy": 0.6421052631578947,
+        "brier": 0.2179650711332555,
+        "log_loss": 0.6252879006898834
+      },
+      {
+        "candidate": "logistic C=0.03",
+        "games": 285,
+        "accuracy": 0.6736842105263158,
+        "brier": 0.21286170419083342,
+        "log_loss": 0.6145625780419292
+      },
+      {
+        "candidate": "logistic C=0.1",
+        "games": 285,
+        "accuracy": 0.6736842105263158,
+        "brier": 0.21322362736252298,
+        "log_loss": 0.6154533732176863
+      },
+      {
+        "candidate": "logistic C=1.0",
+        "games": 285,
+        "accuracy": 0.6736842105263158,
+        "brier": 0.21358813830823709,
+        "log_loss": 0.6163428239148674
+      },
+      {
+        "candidate": "logistic C=10.0",
+        "games": 285,
+        "accuracy": 0.6771929824561403,
+        "brier": 0.21363544963956932,
+        "log_loss": 0.6164509256918256
+      },
+      {
+        "candidate": "injury + QB logistic C=0.03",
+        "games": 285,
+        "accuracy": 0.6912280701754386,
+        "brier": 0.2068433015350235,
+        "log_loss": 0.6015790590628927
+      },
+      {
+        "candidate": "injury + QB logistic C=0.1",
+        "games": 285,
+        "accuracy": 0.6912280701754386,
+        "brier": 0.2070087039794436,
+        "log_loss": 0.6020766323726752
+      },
+      {
+        "candidate": "injury + QB logistic C=1.0",
+        "games": 285,
+        "accuracy": 0.6912280701754386,
+        "brier": 0.20743863328064563,
+        "log_loss": 0.6031390703753385
+      },
+      {
+        "candidate": "injury + QB logistic C=10.0",
+        "games": 285,
+        "accuracy": 0.6842105263157895,
+        "brier": 0.20751762492934306,
+        "log_loss": 0.6033281415135594
+      }
+    ],
+    "test": {
+      "games": 284,
+      "accuracy": 0.6373239436619719,
+      "brier": 0.21779219641266653,
+      "log_loss": 0.6234268962370759
+    },
+    "elo_test": {
+      "games": 284,
+      "accuracy": 0.6302816901408451,
+      "brier": 0.23034788477190785,
+      "log_loss": 0.6524163942005955
+    },
+    "home_rate_baseline_test": {
+      "games": 284,
+      "accuracy": 0.5352112676056338,
+      "brier": 0.24904497573465384,
+      "log_loss": 0.6912400777213209
+    },
+    "calibration": [
+      {
+        "range": [
+          0.0,
+          0.4
+        ],
+        "games": 66,
+        "predicted": 0.29797771367468023,
+        "observed": 0.3484848484848485
+      },
+      {
+        "range": [
+          0.4,
+          0.5
+        ],
+        "games": 45,
+        "predicted": 0.4460247459790055,
+        "observed": 0.4
+      },
+      {
+        "range": [
+          0.5,
+          0.6
+        ],
+        "games": 63,
+        "predicted": 0.5481149588512503,
+        "observed": 0.5238095238095238
+      },
+      {
+        "range": [
+          0.6,
+          0.7
+        ],
+        "games": 37,
+        "predicted": 0.6438928962774564,
+        "observed": 0.5405405405405406
+      },
+      {
+        "range": [
+          0.7,
+          1.0
+        ],
+        "games": 73,
+        "predicted": 0.7951558430288194,
+        "observed": 0.7945205479452054
+      }
+    ],
+    "injury_coverage_test": 272,
+    "limitations": [
+      "Historical files contain revisions, not archived pregame snapshots.",
+      "Injury reports have a game week but no publication timestamp; evaluation assumes the final pregame report was available before kickoff.",
+      "Schedule-listed QBs are projected, not confirmed starters; weather and market odds are not model inputs.",
+      "Probabilities are conditional on a decisive result; ties refund wagers."
+    ],
+    "current_season_monitor": {
+      "games": 135,
+      "accuracy": 0.6592592592592592,
+      "brier": 0.21829028505562537,
+      "log_loss": 0.6259648808284022
+    }
+  }
+}

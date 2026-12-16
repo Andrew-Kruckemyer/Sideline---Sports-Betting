@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, DateTime, Float, ForeignKey, Integer, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -37,10 +37,12 @@ class Event(Base):
     outcomes: Mapped[list["Outcome"]] = relationship(back_populates="event", order_by="Outcome.id", lazy="selectin")
     feed: Mapped["EventFeed | None"] = relationship(back_populates="event", lazy="selectin")
     schedule: Mapped["EventSchedule | None"] = relationship(lazy="selectin")
+    prediction: Mapped["EventPrediction | None"] = relationship(lazy="selectin", cascade="all, delete-orphan", single_parent=True)
+    context: Mapped["EventContext | None"] = relationship(lazy="selectin", cascade="all, delete-orphan", single_parent=True)
 
     @property
     def source(self) -> str:
-        return "espn" if self.feed else "demo"
+        return "nflverse" if self.feed and self.feed.external_id.startswith("nflverse:") else "legacy" if self.feed else "demo"
 
     @property
     def status_detail(self) -> str | None:
@@ -72,6 +74,71 @@ class EventSchedule(Base):
     season_type: Mapped[int]
     week_number: Mapped[int]
     label: Mapped[str] = mapped_column(String(80))
+
+
+class EventPrediction(Base):
+    """Additive table: existing databases need no destructive schema alterations."""
+    __tablename__ = "event_predictions"
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    home_probability: Mapped[float] = mapped_column(Float)
+    model_version: Mapped[str] = mapped_column(String(40))
+    data_through: Mapped[str] = mapped_column(String(10))
+    stats_through: Mapped[str | None] = mapped_column(String(10))
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EventContext(Base):
+    """Current pregame facts; table is additive for existing SQLite databases."""
+    __tablename__ = "event_contexts"
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    home_qb_name: Mapped[str | None] = mapped_column(String(100))
+    away_qb_name: Mapped[str | None] = mapped_column(String(100))
+    injury_reports_available: Mapped[bool] = mapped_column(default=False)
+    stadium: Mapped[str | None] = mapped_column(String(120))
+    roof: Mapped[str | None] = mapped_column(String(24))
+    weather_temp_f: Mapped[int | None]
+    weather_wind_mph: Mapped[int | None]
+    weather_precip_pct: Mapped[int | None]
+    weather_summary: Mapped[str | None] = mapped_column(String(100))
+    weather_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    weather_forecast_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WeatherSnapshot(Base):
+    """Forecast as fetched before kickoff, retained for later point-in-time evaluation."""
+    __tablename__ = "weather_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    forecast_for: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    temperature_f: Mapped[int]
+    wind_mph: Mapped[int]
+    precipitation_pct: Mapped[int | None]
+    summary: Mapped[str] = mapped_column(String(100))
+    source_url: Mapped[str] = mapped_column(String(255))
+
+
+class ForecastComparison(Base):
+    """Latest paired forecast observed in the evaluation window for each scheduled kickoff."""
+    __tablename__ = "forecast_comparisons"
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    kickoff_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    predictions: Mapped[dict] = mapped_column(JSON)
+
+
+class BetModelSnapshot(Base):
+    __tablename__ = "bet_model_snapshots"
+
+    bet_id: Mapped[int] = mapped_column(ForeignKey("bets.id"), primary_key=True)
+    model_version: Mapped[str] = mapped_column(String(40))
+    probability: Mapped[float] = mapped_column(Float)
+    data_through: Mapped[str] = mapped_column(String(10))
 
 
 class Outcome(Base):
@@ -110,4 +177,44 @@ class Bet(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    event: Mapped[Event] = relationship(lazy="selectin")
+
+
+class Parlay(Base):
+    __tablename__ = "parlays"
+    __table_args__ = (UniqueConstraint("user_id", "request_id"), CheckConstraint("stake_cents > 0"))
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    request_id: Mapped[str] = mapped_column(String(36))
+    stake_cents: Mapped[int]
+    decimal_odds: Mapped[Decimal] = mapped_column(Numeric(24, 12))
+    potential_return_cents: Mapped[int]
+    adjusted_return_cents: Mapped[int]
+    return_cents: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    legs: Mapped[list["ParlayLeg"]] = relationship(order_by="ParlayLeg.position", lazy="selectin", cascade="all, delete-orphan")
+
+
+class ParlayLeg(Base):
+    __tablename__ = "parlay_legs"
+    __table_args__ = (UniqueConstraint("parlay_id", "event_id"), UniqueConstraint("parlay_id", "position"))
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    parlay_id: Mapped[int] = mapped_column(ForeignKey("parlays.id"), index=True)
+    position: Mapped[int]
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+    outcome_id: Mapped[int] = mapped_column(ForeignKey("outcomes.id"))
+    market: Mapped[str] = mapped_column(String(20))
+    side: Mapped[str] = mapped_column(String(10))
+    label: Mapped[str] = mapped_column(String(80))
+    line: Mapped[Decimal | None] = mapped_column(Numeric(6, 1))
+    odds: Mapped[int]
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    model_version: Mapped[str | None] = mapped_column(String(40))
+    probability: Mapped[float | None] = mapped_column(Float)
+    data_through: Mapped[str | None] = mapped_column(String(10))
     event: Mapped[Event] = relationship(lazy="selectin")

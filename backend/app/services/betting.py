@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import Bet, Event, Outcome, User, utcnow
+from ..models import Bet, BetModelSnapshot, Event, Outcome, User, utcnow
 from ..schemas import PlaceBetIn, WagerIn
 
 
@@ -22,9 +22,13 @@ def potential_return(stake_cents: int, odds: int) -> int:
 def is_open(event: Event) -> bool:
     starts = event.starts_at.replace(tzinfo=timezone.utc) if event.starts_at.tzinfo is None else event.starts_at
     if event.feed:
+        if event.source != "nflverse" or event.prediction is None:
+            return False
+        if event.prediction.data_through < (utcnow().date() - timedelta(days=14)).isoformat():
+            return False
         synced = event.feed.synced_at
         synced = synced.replace(tzinfo=timezone.utc) if synced.tzinfo is None else synced
-        if synced < utcnow() - timedelta(minutes=5):
+        if synced < utcnow() - timedelta(minutes=15):
             return False
     return event.status == "scheduled" and starts > utcnow()
 
@@ -35,6 +39,8 @@ def quote(db: Session, wager: WagerIn) -> dict:
         raise HTTPException(404, "Selection not found.")
     if not is_open(outcome.event):
         raise HTTPException(409, "This game is closed for betting.")
+    if wager.expected_odds is not None and wager.expected_odds != outcome.odds:
+        raise HTTPException(409, "Odds changed. Remove this pick and add it again to review the new price.")
     stake = int(wager.stake * 100)
     total = potential_return(stake, outcome.odds)
     return {"stake_cents": stake, "profit_cents": total - stake, "potential_return_cents": total, "odds": outcome.odds}
@@ -73,6 +79,11 @@ def place_bet(db: Session, user: User, wager: PlaceBetIn) -> Bet:
     if previous:
         db.rollback()
         return previous
+    # Model refresh shares the event lock; refresh the selection before accepting a price.
+    db.refresh(outcome)
+    if outcome.event.feed and wager.expected_odds != outcome.odds:
+        db.rollback()
+        raise HTTPException(409, "Odds changed or were not confirmed. Remove this pick and add it again.")
     stake = int(wager.stake * 100)
     debited = db.execute(update(User).where(User.id == user.id, User.balance_cents >= stake)
                          .values(balance_cents=User.balance_cents - stake))
@@ -85,6 +96,12 @@ def place_bet(db: Session, user: User, wager: PlaceBetIn) -> Bet:
               potential_return_cents=potential_return(stake, outcome.odds))
     db.add(bet)
     try:
+        db.flush()
+        prediction = outcome.event.prediction
+        if prediction:
+            db.add(BetModelSnapshot(bet_id=bet.id, model_version=prediction.model_version,
+                                   probability=prediction.home_probability if outcome.side == "home" else 1 - prediction.home_probability,
+                                   data_through=prediction.data_through))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -131,10 +148,17 @@ def settle_event(db: Session, event_id: int, away: int, home: int, *, commit: bo
         counts[bet.status] += 1
         if bet.return_cents:
             credits[bet.user_id] = credits.get(bet.user_id, 0) + bet.return_cents
+    from .parlays import grade_parlays
+    parlay_counts, legs_graded = grade_parlays(db, event_id, away, home, cancelled, credits)
+    for status, count in parlay_counts.items():
+        counts[status] += count
     # Consistent user lock order also avoids cross-game settlement deadlocks in PostgreSQL.
     for user_id in sorted(credits):
         db.execute(update(User).where(User.id == user_id)
                    .values(balance_cents=User.balance_cents + credits[user_id]))
     if commit:
         db.commit()
-    return {"event_id": event_id, "settled_bets": len(bets), **counts}
+    result = {"event_id": event_id, "settled_bets": len(bets) + sum(parlay_counts.values()), **counts}
+    if legs_graded:
+        result["parlay_legs_graded"] = legs_graded
+    return result

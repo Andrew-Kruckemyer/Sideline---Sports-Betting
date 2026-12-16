@@ -44,3 +44,7 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Licensed raw data caches and versioned trained models (downloaded/generated locally)
+backend/data/
+backend/backups/

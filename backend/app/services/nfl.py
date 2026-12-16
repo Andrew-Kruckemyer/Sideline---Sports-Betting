@@ -1,28 +1,48 @@
-"""ESPN schedule/score adapter. No provider odds are imported or implied."""
+"""nflverse CC BY 4.0 schedules/results. No direct ESPN requests or filler prices."""
 import asyncio
 import logging
 import os
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-import httpx
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from ..models import Event, EventFeed, EventSchedule, Outcome, utcnow
+from ..models import Event, EventContext, EventFeed, EventPrediction, EventSchedule, Outcome, utcnow
+from ..predictions.data import canonical, schedules
+from ..predictions.runtime import PredictionEngine
 from .betting import settle_event
+from .forecast_evaluation import capture_comparisons
+from .weather import WeatherService, refresh_forecasts
 
 logger = logging.getLogger(__name__)
-ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
-POLL_SECONDS = 60
-SCHEDULE_REFRESH_SECONDS = 180
+POLL_SECONDS = 300
+# Original styling and plain team names; no third-party logos or artwork.
+TEAMS = {
+    'ARI': ('Arizona Cardinals', '#d65360'), 'ATL': ('Atlanta Falcons', '#df5360'),
+    'BAL': ('Baltimore Ravens', '#a18bf6'), 'BUF': ('Buffalo Bills', '#3978f6'),
+    'CAR': ('Carolina Panthers', '#45a9e4'), 'CHI': ('Chicago Bears', '#ef893e'),
+    'CIN': ('Cincinnati Bengals', '#f18c43'), 'CLE': ('Cleveland Browns', '#ef893e'),
+    'DAL': ('Dallas Cowboys', '#72a4d6'), 'DEN': ('Denver Broncos', '#ef893e'),
+    'DET': ('Detroit Lions', '#45a9e4'), 'GB': ('Green Bay Packers', '#3aaf87'),
+    'HOU': ('Houston Texans', '#df5360'), 'IND': ('Indianapolis Colts', '#72a4d6'),
+    'JAX': ('Jacksonville Jaguars', '#3aaf9e'), 'KC': ('Kansas City Chiefs', '#ef4f61'),
+    'LAC': ('Los Angeles Chargers', '#45a9e4'), 'LAR': ('Los Angeles Rams', '#72a4d6'),
+    'LV': ('Las Vegas Raiders', '#a8b4c0'), 'MIA': ('Miami Dolphins', '#3aaf9e'),
+    'MIN': ('Minnesota Vikings', '#b18cf0'), 'NE': ('New England Patriots', '#72a4d6'),
+    'NO': ('New Orleans Saints', '#c7b178'), 'NYG': ('New York Giants', '#3978f6'),
+    'NYJ': ('New York Jets', '#3aaf87'), 'PHI': ('Philadelphia Eagles', '#3aaf9e'),
+    'PIT': ('Pittsburgh Steelers', '#e1c85d'), 'SEA': ('Seattle Seahawks', '#95cc48'),
+    'SF': ('San Francisco 49ers', '#ef5964'), 'TB': ('Tampa Bay Buccaneers', '#ef5964'),
+    'TEN': ('Tennessee Titans', '#72a4d6'), 'WSH': ('Washington Commanders', '#c7a05a'),
+}
 
 
 def data_mode() -> str:
-    mode = os.getenv("NFL_DATA_MODE", "live").lower()
-    if mode not in {"live", "demo"}:
-        raise ValueError("NFL_DATA_MODE must be live or demo")
+    mode = os.getenv('NFL_DATA_MODE', 'live').lower()
+    if mode not in {'live', 'demo'}:
+        raise ValueError('NFL_DATA_MODE must be live or demo')
     return mode
 
 
@@ -49,193 +69,186 @@ class NFLGame:
     away_score: int | None
     home_score: int | None
     week: NFLWeek | None = None
+    neutral_site: bool = False
+    home_rest: float = 7
+    away_rest: float = 7
+    legacy_id: str | None = None
+    home_qb_id: str | None = None
+    away_qb_id: str | None = None
+    home_qb_name: str | None = None
+    away_qb_name: str | None = None
+    stadium: str | None = None
+    roof: str | None = None
 
 
-def parse_game(raw: dict, week: NFLWeek | None = None) -> NFLGame:
-    competition = raw["competitions"][0]
-    competitors = {item["homeAway"]: item for item in competition["competitors"]}
-    away, home = competitors["away"], competitors["home"]
-    status = competition.get("status") or raw["status"]
-    kind = status["type"]
-    name = kind["name"]
-    if name in {"STATUS_CANCELED", "STATUS_CANCELLED"}:
-        state = "cancelled"
-    elif name == "STATUS_POSTPONED":
-        state = "postponed"
-    elif name in {"STATUS_SUSPENDED", "STATUS_DELAYED"}:
-        state = "suspended"
-    elif kind.get("completed") is True and kind["state"] == "post" and name.startswith("STATUS_FINAL"):
-        state = "final"
-    elif kind["state"] == "in":
-        state = "live"
-    elif name == "STATUS_SCHEDULED" and kind["state"] == "pre":
-        state = "scheduled"
+def parse_game(row: dict, now: datetime) -> NFLGame:
+    away, home = canonical(row['away_team']), canonical(row['home_team'])
+    if away == home or away not in TEAMS or home not in TEAMS:
+        raise ValueError('Unknown or duplicate team')
+    season, week = int(row['season']), int(row['week'])
+    kind = row['game_type']
+    labels = {'WC': 'Wild Card', 'DIV': 'Divisional', 'CON': 'Conference', 'SB': 'Super Bowl'}
+    if kind not in {'REG', *labels}:
+        raise ValueError('Unsupported game type')
+    if not row['game_id'].startswith(f'{season}_'):
+        raise ValueError('Invalid game identifier')
+    time_known = bool(row.get('gametime'))
+    # nflverse gametime is US Eastern; zoneinfo handles daylight saving changes.
+    kickoff = datetime.fromisoformat(f"{row['gameday']}T{row.get('gametime') or '00:00'}").replace(tzinfo=ZoneInfo('America/New_York')).astimezone(timezone.utc)
+    scores = [row.get('away_score', ''), row.get('home_score', '')]
+    if bool(scores[0]) != bool(scores[1]):
+        raise ValueError('A final result must have both scores')
+    if all(value not in ('', None) for value in scores):
+        if any(not str(value).isdigit() or not 0 <= int(value) <= 100 for value in scores):
+            raise ValueError('Malformed final score')
+        away_score, home_score = map(int, scores)
+        status, detail = 'final', 'Final · nflverse published result'
     else:
-        # Unknown / TBD states are visible but never open for betting.
-        state = "unavailable"
-    if state == "scheduled" and competition.get("timeValid") is False:
-        state = "unavailable"
-    starts = datetime.fromisoformat((competition.get("date") or raw["date"]).replace("Z", "+00:00"))
-    if starts.tzinfo is None:
-        raise ValueError("Provider kickoff must include a time zone")
-    external_id = str(raw["id"])
-    if not external_id.isdigit():
-        raise ValueError("Invalid provider game ID")
-
-    def team(item):
-        team = item["team"]
-        label, abbr = team["displayName"], team["abbreviation"]
-        if not label or len(label) > 60 or not abbr or len(abbr) > 4:
-            raise ValueError("Invalid provider team")
-        color = str(team.get("color", "78945d"))
-        return label, abbr, f"#{color}" if re.fullmatch(r"[0-9a-fA-F]{6}", color) else "#78945d"
-
-    def score(item):
-        if state not in {"live", "final", "suspended"}:
-            return None
-        value = item.get("score")
-        if value is None and state == "suspended":
-            return None
-        # Do not turn missing or malformed final scores into a 0–0 settlement.
-        if not re.fullmatch(r"\d{1,3}", str(value)):
-            raise ValueError("Provider score is missing or invalid")
-        return int(value)
-
-    return NFLGame(external_id, starts.astimezone(timezone.utc), *team(away), *team(home), state,
-                   str(kind.get("shortDetail") or kind.get("description") or state)[:160], score(away), score(home), week)
+        away_score = home_score = None
+        status = 'scheduled' if time_known and kickoff > now else 'unavailable'
+        detail = 'Scheduled' if status == 'scheduled' else 'Kickoff time TBD' if not time_known else 'Kickoff passed · awaiting published final result'
+    return NFLGame(f"nflverse:{row['game_id']}", kickoff, TEAMS[away][0], away, TEAMS[away][1],
+                   TEAMS[home][0], home, TEAMS[home][1], status, detail, away_score, home_score,
+                   NFLWeek(season, 2 if kind == 'REG' else 3, week,
+                           f'Week {week}' if kind == 'REG' else f'Postseason · {labels[kind]}'),
+                   row.get('location') == 'Neutral', float(row.get('home_rest') or 7),
+                   float(row.get('away_rest') or 7), row.get('espn') or None,
+                   row.get('home_qb_id') or None, row.get('away_qb_id') or None,
+                   row.get('home_qb_name') or None, row.get('away_qb_name') or None,
+                   row.get('stadium') or None, row.get('roof') or None)
 
 
-def fetch_games(unresolved: list[str], now: datetime, include_remaining: bool = True) -> list[NFLGame]:
-    # NFL's scoreboard accepts season/week queries, but rejects date ranges.
-    # Use its own season calendar to handle playoffs and January season boundaries.
-    with httpx.Client(timeout=10, headers={"User-Agent": "Sideline/0.2"}) as client:
-        def scoreboard(params=None):
-            response = client.get(f"{ESPN_BASE}/scoreboard", params=params)
-            response.raise_for_status()
-            payload = response.json()
-            if not isinstance(payload.get("events"), list):
-                raise ValueError("Provider response has no events list")
-            return payload
-
-        payload = scoreboard()
-        season = payload["season"]
-        calendar = payload["leagues"][0]["calendar"]
-        weeks = {}
-        for group in calendar:
-            for entry in group.get("entries", []):
-                season_type, number = int(group["value"]), int(entry["value"])
-                label = str(entry.get("label") or f"Week {number}")
-                if season_type == 1:
-                    label = f"Preseason · {label}"
-                elif season_type == 3:
-                    label = f"Postseason · {label}"
-                weeks[(season_type, number)] = NFLWeek(int(season["year"]), season_type, number, label[:80])
-        current_key = (int(season["type"]), int(payload.get("week", {}).get("number", 0)))
-        games = {game.external_id: game for game in
-                 (parse_game(raw, weeks.get(current_key)) for raw in payload["events"])}
-        lower, upper = now - timedelta(days=7), now + timedelta(days=1)
-        for group in calendar:
-            for entry in group.get("entries", []):
-                start = datetime.fromisoformat(entry["startDate"].replace("Z", "+00:00"))
-                end = datetime.fromisoformat(entry["endDate"].replace("Z", "+00:00"))
-                if end <= lower or (not include_remaining and start > upper):
-                    continue
-                key = (int(group["value"]), int(entry["value"]))
-                if key == current_key:
-                    continue  # Already fetched the default current week.
-                week = scoreboard({"dates": season["year"], "seasontype": group["value"], "week": entry["value"]})
-                for game in (parse_game(raw, weeks[key]) for raw in week["events"]):
-                    games[game.external_id] = game
-        # Recover unfinished games missing from this window after outages/postponements.
-        for external_id in unresolved:
-            if external_id in games:
-                continue
-            response = client.get(f"{ESPN_BASE}/summary", params={"event": external_id})
-            response.raise_for_status()
-            game = parse_game(response.json()["header"])
-            if game.external_id != external_id:
-                raise ValueError("Provider returned the wrong game")
-            games[external_id] = game
-    return list(games.values())
-
-
-def apply_games(db: Session, games: list[NFLGame], now: datetime) -> None:
-    """One transaction for scores, final results, refunds, and balance changes."""
+def apply_games(db: Session, games: list[NFLGame], now: datetime, predictor: PredictionEngine | None = None) -> None:
+    """Reconcile old IDs and save scores, predictions, and payouts atomically."""
     for game in games:
         feed = db.scalar(select(EventFeed).where(EventFeed.external_id == game.external_id))
+        if feed is None and game.legacy_id:
+            feed = db.scalar(select(EventFeed).where(EventFeed.external_id == game.legacy_id))
+        if feed is None and game.week:
+            # A provider ID can differ while the matchup/week still identifies the fixture.
+            candidates = db.scalars(select(EventFeed).join(EventFeed.event)
+                                    .where(~EventFeed.external_id.like('nflverse:%'))).all()
+            feed = next((candidate for candidate in candidates if
+                         canonical(candidate.event.away_abbr) == game.away_abbr and
+                         canonical(candidate.event.home_abbr) == game.home_abbr and
+                         candidate.event.schedule and candidate.event.schedule.season_year == game.week.season_year and
+                         candidate.event.schedule.week_number == game.week.week_number and
+                         candidate.event.schedule.season_type == game.week.season_type), None)
         if feed is None:
             event = Event(away_team=game.away_team, away_abbr=game.away_abbr, away_color=game.away_color,
                           home_team=game.home_team, home_abbr=game.home_abbr, home_color=game.home_color,
-                          starts_at=game.starts_at, status="scheduled")
-            # Fixed practice prices, deliberately unrelated to actual sportsbook lines.
-            event.outcomes = [Outcome(market="moneyline", side=side, label=label, odds=-110)
-                              for side, label in [("away", game.away_team), ("home", game.home_team)]]
+                          starts_at=game.starts_at, status='scheduled')
             feed = EventFeed(event=event, external_id=game.external_id, status_detail=game.detail, synced_at=now)
             db.add(feed)
             db.flush()
         else:
             event = feed.event
-        # Backfill metadata on existing games, even if they are already final.
-        # Summary responses may omit the week; keep the saved value in that case.
+            feed.external_id = game.external_id
         if game.week:
             if event.schedule is None:
                 event.schedule = EventSchedule()
-            event.schedule.season_year = game.week.season_year
-            event.schedule.season_type = game.week.season_type
-            event.schedule.week_number = game.week.week_number
-            event.schedule.label = game.week.label
-        # Share placement's event lock, including on PostgreSQL. Never regress a final
-        # score or pay again if a delayed response or provider correction arrives.
-        locked = db.execute(update(Event).where(Event.id == event.id, Event.status.not_in(["final", "cancelled"]))
-                            .values(starts_at=game.starts_at))
+            for attr, value in [('season_year', game.week.season_year), ('season_type', game.week.season_type),
+                                ('week_number', game.week.week_number), ('label', game.week.label)]:
+                setattr(event.schedule, attr, value)
+        # Update sourced display data even on final records; never rewrite settled scores.
+        for attr in ('away_team', 'away_abbr', 'away_color', 'home_team', 'home_abbr', 'home_color'):
+            setattr(event, attr, getattr(game, attr))
+        feed.status_detail, feed.synced_at = game.detail, now
+        locked = db.execute(update(Event).where(Event.id == event.id, Event.status.not_in(['final', 'cancelled']))
+                            .values(starts_at=game.starts_at).execution_options(synchronize_session=False))
         if locked.rowcount == 0:
             continue
-        feed.synced_at, feed.status_detail = now, game.detail
-        feed.has_started = feed.has_started or event.status == "live" or game.status == "live"
-        if game.status in {"final", "cancelled"}:
+        if game.status in {'final', 'cancelled'}:
             settle_event(db, event.id, game.away_score or 0, game.home_score or 0,
-                         commit=False, cancelled=game.status == "cancelled")
+                         commit=False, cancelled=game.status == 'cancelled')
         else:
+            feed.has_started = feed.has_started or event.status == 'live' or game.starts_at <= now
             event.starts_at = game.starts_at
-            # A stale response must not reopen a game after play has started.
-            event.status = "unavailable" if feed.has_started and game.status == "scheduled" else game.status
+            event.status = 'unavailable' if feed.has_started and game.status == 'scheduled' else game.status
             event.away_score, event.home_score = game.away_score, game.home_score
+            if event.status == 'scheduled':
+                if event.context is None:
+                    event.context = EventContext()
+                event.context.home_qb_name = game.home_qb_name
+                event.context.away_qb_name = game.away_qb_name
+                event.context.stadium = game.stadium
+                event.context.roof = game.roof
+                event.context.injury_reports_available = False
+            prediction = predictor.predict(game) if predictor and event.status == 'scheduled' else None
+            if prediction:
+                if event.prediction is None:
+                    event.prediction = EventPrediction()
+                for attr in ('home_probability', 'model_version', 'data_through', 'stats_through'):
+                    setattr(event.prediction, attr, prediction[attr])
+                event.prediction.generated_at = now
+                event.context.injury_reports_available = prediction.get('injury_available', False)
+                for side in ('away', 'home'):
+                    outcome = next((item for item in event.outcomes if item.market == 'moneyline' and item.side == side), None)
+                    if outcome is None:
+                        outcome = Outcome(market='moneyline', side=side, label=getattr(game, f'{side}_team'), odds=prediction[f'{side}_odds'])
+                        event.outcomes.append(outcome)
+                    outcome.odds = prediction[f'{side}_odds']
+            elif event.status == 'scheduled':
+                # Stored historical odds are retained for audits but cannot be offered as filler.
+                event.prediction = None
+    db.commit()
+
+
+def retire_legacy(db: Session):
+    """Unmatched legacy fixtures leave the board; pending virtual stakes are refunded."""
+    feeds = db.scalars(select(EventFeed).where(~EventFeed.external_id.like('nflverse:%'))).all()
+    for feed in feeds:
+        feed.status_detail = 'Retired data source'
+        if feed.event.status not in {'final', 'cancelled'}:
+            settle_event(db, feed.event_id, 0, 0, commit=False, cancelled=True)
     db.commit()
 
 
 class NFLFeed:
     def __init__(self, factory, mode: str):
-        self.factory = factory
-        self.mode = mode
+        self.factory, self.mode = factory, mode
         self.last_success: datetime | None = None
-        self.last_schedule_refresh: datetime | None = None
         self.error: str | None = None
         self.stop = asyncio.Event()
+        self.predictor = PredictionEngine()
+        self.weather = WeatherService()
 
     def status(self) -> dict:
-        stale = self.last_success is None or utcnow() - self.last_success > timedelta(minutes=5)
-        return {"mode": self.mode, "provider": "ESPN" if self.mode == "live" else "Demo",
-                "last_success": self.last_success,
-                "state": "demo" if self.mode == "demo" else "delayed" if self.error or stale else "ready",
-                "message": self.error, "poll_seconds": POLL_SECONDS}
+        stale = self.last_success is None or utcnow() - self.last_success > timedelta(minutes=15)
+        return {'mode': self.mode, 'provider': 'nflverse' if self.mode == 'live' else 'Demo',
+                'last_success': self.last_success,
+                'state': 'demo' if self.mode == 'demo' else 'delayed' if self.error or stale else 'ready',
+                'message': self.error, 'poll_seconds': POLL_SECONDS,
+                'odds_model': self.predictor.status(), 'license': 'CC BY 4.0',
+                'attribution_url': 'https://github.com/nflverse/nflverse-data'}
 
     def sync(self):
         try:
             now = utcnow()
+            rows = schedules(refresh=True)
+            schedule_checked_at = utcnow()
+            self.predictor.refresh(rows)
+            season = now.year if now.month >= 7 else now.year - 1
+            # Reconcile all current-season games, not just a moving seven-day window.
+            games = [parse_game(row, now) for row in rows if int(row['season']) == season]
+            if not games:
+                raise ValueError('No published current-season schedule')
             with self.factory() as db:
-                unresolved = list(db.scalars(select(EventFeed.external_id).join(EventFeed.event)
-                                            .where(Event.status.not_in(["final", "cancelled"]),
-                                                   Event.starts_at <= now + timedelta(days=1))))
-            include_remaining = self.last_schedule_refresh is None or (now - self.last_schedule_refresh).total_seconds() >= SCHEDULE_REFRESH_SECONDS
-            games = fetch_games(unresolved, now, include_remaining)
-            with self.factory() as db:
-                apply_games(db, games, now)
+                apply_games(db, games, now, self.predictor)
+                # Only retire unmatched records after a successful complete import.
+                retire_legacy(db)
             self.last_success, self.error = now, None
-            if include_remaining:
-                self.last_schedule_refresh = now
+            try:
+                capture_comparisons(self.factory, games, self.predictor.artifact, schedule_checked_at)
+            except Exception:
+                logger.exception('Forecast comparison capture failed; schedule and odds remain available')
+            try:
+                refresh_forecasts(self.factory, games, self.weather, now)
+            except Exception:
+                logger.exception('Weather refresh failed; schedule and odds remain available')
         except Exception:
-            logger.exception("NFL feed refresh failed")
-            self.error = "NFL updates are temporarily unavailable. Showing saved games and scores; retrying automatically."
+            logger.exception('NFL feed refresh failed')
+            self.error = 'nflverse refresh delayed. Showing the last saved schedule and results.'
 
     async def run(self):
         while not self.stop.is_set():

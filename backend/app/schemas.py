@@ -31,6 +31,38 @@ class ScheduleOut(ORMModel):
     label: str
 
 
+class PredictionOut(ORMModel):
+    home_probability: float
+    model_version: str
+    data_through: str
+    stats_through: str | None
+    generated_at: datetime
+
+    @field_validator("generated_at")
+    @classmethod
+    def utc_generated(cls, value):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+class ContextOut(ORMModel):
+    home_qb_name: str | None
+    away_qb_name: str | None
+    injury_reports_available: bool
+    stadium: str | None
+    roof: str | None
+    weather_temp_f: int | None
+    weather_wind_mph: int | None
+    weather_precip_pct: int | None
+    weather_summary: str | None
+    weather_fetched_at: datetime | None
+    weather_forecast_for: datetime | None
+
+    @field_validator("weather_fetched_at", "weather_forecast_for")
+    @classmethod
+    def utc_weather(cls, value):
+        return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+
+
 class EventOut(ORMModel):
     id: int
     sport: str
@@ -45,10 +77,12 @@ class EventOut(ORMModel):
     away_score: int | None
     home_score: int | None
     outcomes: list[OutcomeOut]
-    source: Literal["demo", "espn"]
+    source: Literal["demo", "nflverse", "legacy"]
     status_detail: str | None
     scores_updated_at: datetime | None
     schedule: ScheduleOut | None
+    prediction: PredictionOut | None
+    context: ContextOut | None
 
     @field_validator("starts_at", "scores_updated_at")
     @classmethod
@@ -60,6 +94,7 @@ class WagerIn(BaseModel):
     outcome_id: int = Field(gt=0)
     # Decimal input prevents floating point money errors. No fractions of a cent.
     stake: Decimal = Field(gt=0, le=1_000_000, decimal_places=2, allow_inf_nan=False)
+    expected_odds: int | None = None
 
 
 class PlaceBetIn(WagerIn):
@@ -99,3 +134,56 @@ class BetOut(ORMModel):
 class ScoreIn(BaseModel):
     away_score: int = Field(ge=0, le=100, strict=True)
     home_score: int = Field(ge=0, le=100, strict=True)
+
+
+class ParlaySelectionIn(BaseModel):
+    outcome_id: int = Field(gt=0)
+    expected_odds: int
+
+
+class ParlayWagerIn(BaseModel):
+    legs: list[ParlaySelectionIn] = Field(min_length=2, max_length=10)
+    stake: Decimal = Field(gt=0, le=1_000_000, decimal_places=2, allow_inf_nan=False)
+
+
+class PlaceParlayIn(ParlayWagerIn):
+    request_id: UUID
+
+
+class ParlayQuoteOut(QuoteOut):
+    decimal_odds: Decimal
+    legs_count: int
+
+
+class ParlayLegOut(ORMModel):
+    id: int
+    event_id: int
+    outcome_id: int
+    market: str
+    side: str
+    label: str
+    line: Decimal | None
+    odds: int
+    status: str
+    model_version: str | None
+    probability: float | None
+    data_through: str | None
+    event: EventOut
+
+
+class ParlayOut(ORMModel):
+    id: int
+    stake_cents: int
+    decimal_odds: Decimal
+    potential_return_cents: int
+    adjusted_return_cents: int
+    return_cents: int
+    status: str
+    created_at: datetime
+    settled_at: datetime | None
+    legs: list[ParlayLegOut]
+
+    @field_validator("created_at", "settled_at")
+    @classmethod
+    def utc_dates(cls, value):
+        return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value

@@ -1,15 +1,20 @@
 import { expect, test } from '@playwright/test'
 import type { FeedStatus, Game } from '../src/types'
 
-test('real NFL board shows live scores, finals, demo odds and feed outages', async ({ page }, testInfo) => {
+test('real NFL board shows live scores, finals, model odds and feed outages', async ({ page }, testInfo) => {
   const now = Date.now()
   const base: Game = {
-    id: 101, sport: 'NFL', source: 'espn',
+    id: 101, sport: 'NFL', source: 'nflverse',
     away_team: 'Detroit Lions', away_abbr: 'DET', away_color: '#0076b6',
     home_team: 'Chicago Bears', home_abbr: 'CHI', home_color: '#0b1c3a',
     starts_at: new Date(now + 86_400_000).toISOString(), status: 'scheduled',
     away_score: null, home_score: null, status_detail: 'Scheduled', scores_updated_at: new Date(now).toISOString(),
     schedule: { season_year: 2026, season_type: 2, week_number: 7, label: 'Week 7' },
+    prediction: { home_probability: 0.6, model_version: 'test-model', data_through: '2026-11-09', stats_through: '2026-11-09', generated_at: new Date(now).toISOString() },
+    context: { away_qb_name: 'Lions QB', home_qb_name: 'Bears QB', injury_reports_available: false,
+      stadium: 'Soldier Field', roof: 'outdoors', weather_temp_f: 42, weather_wind_mph: 12,
+      weather_precip_pct: 20, weather_summary: 'Cloudy', weather_fetched_at: new Date(now).toISOString(),
+      weather_forecast_for: new Date(now + 86_400_000).toISOString() },
     outcomes: [
       { id: 501, market: 'moneyline', side: 'away', label: 'Detroit Lions', odds: -110, line: null },
       { id: 502, market: 'moneyline', side: 'home', label: 'Chicago Bears', odds: -110, line: null },
@@ -20,14 +25,20 @@ test('real NFL board shows live scores, finals, demo odds and feed outages', asy
     { ...base, id: 103, status: 'final', status_detail: 'Final', away_score: 28, home_score: 21 },
     { ...base, id: 104, status: 'cancelled', status_detail: 'Cancelled' },
   ]
-  let feed: FeedStatus = { mode: 'live', provider: 'ESPN', state: 'ready', last_success: new Date(now).toISOString(), message: null, poll_seconds: 60 }
+  let feed: FeedStatus = { mode: 'live', provider: 'nflverse', state: 'ready', last_success: new Date(now).toISOString(), message: null, poll_seconds: 300 }
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     const data = path === '/api/events' ? games : path === '/api/feed' ? feed : path === '/api/me' ? { id: 'test-user', balance_cents: 1_000_000 } : []
     await route.fulfill({ json: data })
   })
   await page.goto('/')
-  await expect(page.getByText('Real NFL games · Demo odds')).toBeVisible()
+  await expect(page.getByText('Real NFL games · Model odds')).toBeVisible()
+  await expect(page.getByText('CHI 60.0%')).toBeVisible()
+  await expect(page.locator('.game-card')).toContainText('Virtual odds include a margin')
+  await expect(page.locator('.game-card')).toContainText('Projected QBs')
+  await expect(page.locator('.game-card')).toContainText('Schedule listed; not confirmed starters')
+  await expect(page.locator('.game-card')).toContainText('42°F · Wind 12 mph')
+  await expect(page.locator('.game-card')).toContainText('NWS forecast · Not a model input')
   await expect(page.getByRole('link', { name: 'Simulator', exact: true })).toHaveCount(0)
   await expect(page.locator('.game-card')).toHaveCount(1)
   await expect(page.locator('.market-unavailable')).toHaveCount(4)
@@ -44,7 +55,7 @@ test('real NFL board shows live scores, finals, demo odds and feed outages', asy
   await expect(page.locator('.score')).toHaveText(['28', '21'])
   await expect(page.getByText('CANCELLED', { exact: true })).toBeVisible()
   feed = { ...feed, state: 'delayed', message: 'NFL updates are temporarily unavailable.' }
-  games[0] = { ...base, scores_updated_at: new Date(now - 6 * 60_000).toISOString() }
+  games[0] = { ...base, scores_updated_at: new Date(now - 16 * 60_000).toISOString() }
   await page.reload()
   await expect(page.getByText('NFL updates delayed')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Detroit Lions, moneyline, -110', exact: true })).toBeDisabled()
@@ -56,7 +67,7 @@ test('real NFL board shows live scores, finals, demo odds and feed outages', asy
 test('filter the remaining season by week and keep that choice after reload', async ({ page }, testInfo) => {
   const now = Date.now()
   const makeGame = (id: number, week: number, team: string, days: number): Game => ({
-    id, sport: 'NFL', source: 'espn', away_team: team, away_abbr: 'DET', away_color: '#0076b6',
+    id, sport: 'NFL', source: 'nflverse', away_team: team, away_abbr: 'DET', away_color: '#0076b6',
     home_team: 'Chicago Bears', home_abbr: 'CHI', home_color: '#0b1c3a',
     starts_at: new Date(now + days * 86_400_000).toISOString(), status: 'scheduled',
     away_score: null, home_score: null, status_detail: 'Scheduled', scores_updated_at: new Date(now).toISOString(),
@@ -72,7 +83,7 @@ test('filter the remaining season by week and keep that choice after reload', as
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     await route.fulfill({ json: path === '/api/events' ? games : path === '/api/feed' ? {
-      mode: 'live', provider: 'ESPN', state: 'ready', last_success: new Date(now).toISOString(), message: null, poll_seconds: 60,
+      mode: 'live', provider: 'nflverse', state: 'ready', last_success: new Date(now).toISOString(), message: null, poll_seconds: 300,
     } : path === '/api/me' ? { id: 'test-user', balance_cents: 1_000_000 } : [] })
   })
   await page.goto('/')
