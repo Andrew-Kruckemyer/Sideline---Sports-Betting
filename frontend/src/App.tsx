@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, ArrowUpRight, ChevronRight, CircleHelp, LayoutGrid, LoaderCircle, Menu, RefreshCw, ShieldCheck, Ticket, X } from 'lucide-react'
+import { ArrowUpRight, ChartNoAxesCombined, ChevronUp, CircleHelp, LayoutGrid, LoaderCircle, RefreshCw, Ticket, X } from 'lucide-react'
 import { Link, NavLink, Route, Routes } from 'react-router-dom'
 import { api } from './api'
-import { isOpen } from './format'
+import { isOpen, marketName } from './format'
+import { formatCents, slipIssue, slipPrice, stakeCents } from './slip'
 import type { FeedStatus, Game, Outcome, Selection } from './types'
 import BetSlip from './components/BetSlip'
 import Sportsbook from './pages/Sportsbook'
+import ModelPanel from './components/ModelPanel'
 
 export default function App() {
   const [games, setGames] = useState<Game[]>([])
@@ -26,11 +28,21 @@ export default function App() {
   })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [mobileNav, setMobileNav] = useState(false)
+  const [stake, setStake] = useState('')
   const [help, setHelp] = useState(false)
   const [isCompact, setIsCompact] = useState(() => window.matchMedia('(max-width: 980px)').matches)
   const [slipOpen, setSlipOpen] = useState(false)
-  const slipTrigger = useRef<HTMLAnchorElement>(null)
+  const slipTrigger = useRef<HTMLButtonElement>(null)
+  const replaceDialog = useRef<HTMLDialogElement>(null)
+  const [replacement, setReplacement] = useState<{ previous: Outcome; next: Selection } | null>(null)
+
+  useEffect(() => {
+    const dialog = replaceDialog.current
+    if (replacement && dialog && !dialog.open) {
+      dialog.returnValue = ''
+      dialog.showModal()
+    }
+  }, [replacement])
 
   const refresh = useCallback(async () => {
     const [events, feedStatus] = await Promise.all([api.events(), api.feed()])
@@ -64,7 +76,7 @@ export default function App() {
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const dialog = document.getElementById('bet-slip')
-    dialog?.querySelector<HTMLButtonElement>('.slip-close')?.focus()
+    dialog?.querySelector<HTMLButtonElement>('.slip-close')?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { closeSlip(); return }
       if (event.key !== 'Tab' || !dialog) return
@@ -83,7 +95,7 @@ export default function App() {
 
   function closeSlip() {
     setSlipOpen(false)
-    requestAnimationFrame(() => slipTrigger.current?.focus())
+    requestAnimationFrame(() => slipTrigger.current?.focus({ preventScroll: true }))
   }
 
   useEffect(() => {
@@ -96,11 +108,27 @@ export default function App() {
   }, [refresh])
 
   function select(game: Game, outcome: Outcome) {
-    setPickIds(current => {
-      if (current.includes(outcome.id)) return current.filter(id => id !== outcome.id)
-      const sameMarket = new Set(game.outcomes.filter(pick => pick.market === outcome.market).map(pick => pick.id))
-      return [...current.filter(id => !sameMarket.has(id)), outcome.id]
-    })
+    if (pickIds.includes(outcome.id)) {
+      setPickIds(current => current.filter(id => id !== outcome.id))
+      return
+    }
+    const existing = selections.find(item => item.game.id === game.id)
+    if (existing) {
+      setReplacement({ previous: existing.outcome, next: { game, outcome } })
+      return
+    }
+    setPickIds(current => [...current, outcome.id])
+  }
+
+  function finishReplacement(confirmed: boolean) {
+    if (confirmed && replacement) {
+      const { game, outcome } = replacement.next
+      if (available.has(outcome.id)) {
+        const otherOutcomes = new Set(game.outcomes.map(pick => pick.id))
+        setPickIds(current => [...current.filter(id => !otherOutcomes.has(id)), outcome.id])
+      }
+    }
+    setReplacement(null)
   }
 
   async function retry() {
@@ -109,32 +137,62 @@ export default function App() {
     finally { setLoading(false) }
   }
 
-  return <div className="app-shell">
-    {mobileNav && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
-    <aside className={`sidebar ${mobileNav ? 'mobile-open' : ''}`}>
-      <Link to="/" className="brand" onClick={() => setMobileNav(false)}><span className="brand-mark">s<span /></span>sideline<span className="brand-period">.</span></Link>
-      <span className="sidebar-label">THE CLUBHOUSE</span>
-      <nav className="main-nav" aria-label="Main navigation"><NavLink to="/" end onClick={() => setMobileNav(false)}><LayoutGrid size={18} /> NFL Board <ChevronRight size={14} className="nav-chevron" /></NavLink></nav>
-      <div className="sidebar-divider" /><span className="sidebar-label">ON THE BOARD</span><Link to="/" className="sport-link" onClick={() => setMobileNav(false)}><span className="football-icon">◈</span><span>NFL Football</span><span>{games.filter(isOpen).length}</span></Link>
-      <div className="more-sports"><span>MORE SPORTS</span><p>A bigger playbook<br />is on the way.</p><span className="coming-soon">COMING SOON <ArrowUpRight size={11} /></span></div>
-      <div className="sidebar-bottom"><div className="practice-card"><ShieldCheck size={22} /><strong>NFL pick analysis</strong><p>Compare model probabilities with sportsbook prices.</p></div><button className="help-button" onClick={() => setHelp(true)}><CircleHelp size={16} /> How Sideline works <ArrowUpRight size={13} /></button><span className="sidebar-version">SIDELINE / PHASE 01</span></div>
-    </aside>
-    <div className="main-shell"><header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Menu size={22} /></button><span className="live-indicator"><Activity size={15} /> NFL PICKS &amp; ODDS</span></div></header>
-      <div className="workspace"><main className="main-content">
-        {error && <div className="error-banner" role="alert"><div><strong>Connection needs a timeout</strong><p>{error.includes('fetch') || error.includes('JSON') ? 'Cannot reach FastAPI. Make sure the backend is running on port 8000.' : error}</p></div><button className="secondary-button" onClick={retry} disabled={loading}><RefreshCw size={15} /> Retry</button></div>}
-        {loading && games.length === 0 ? <div className="loading-state"><LoaderCircle className="animate-spin" size={29} /><h2>Getting the board ready…</h2></div> : <Routes>
+  const cents = stakeCents(stake)
+  const hasMobileSlip = isCompact && selections.length > 0
+  const showSlipBar = hasMobileSlip && !slipOpen
+  const mobilePayout = showSlipBar && cents !== null && !slipIssue(selections)
+    ? formatCents(slipPrice(selections).projectedReturn(cents)) : null
+
+  return <div className={`research-app ${hasMobileSlip ? 'with-slip-bar' : ''}`}>
+    <header className="research-header">
+      <div className="research-header-inner">
+        <Link to="/" className="research-brand" aria-label="Sideline home"><span className="research-mark" aria-hidden="true">s</span>sideline<span>.</span></Link>
+        <nav className="research-nav" aria-label="Main navigation">
+          <NavLink to="/" end><LayoutGrid size={15} /> NFL board</NavLink>
+          <NavLink to="/model"><ChartNoAxesCombined size={15} /> Model performance</NavLink>
+        </nav>
+        <button className="icon-button research-help" aria-label="How Sideline works" onClick={() => setHelp(true)}><CircleHelp size={20} /></button>
+      </div>
+    </header>
+    <div className="research-workspace">
+      <main className="main-content">
+        {error && <div className="error-banner" role="alert"><div><strong>Unable to refresh the board</strong><p>{error.includes('fetch') || error.includes('JSON') ? 'Cannot reach FastAPI. Make sure the backend is running on port 8000.' : error}</p></div><button className="secondary-button" onClick={retry} disabled={loading}><RefreshCw size={15} /> Retry</button></div>}
+        {loading && !feed ? <div className="loading-state"><LoaderCircle className="animate-spin" size={29} /><h2>Getting the board ready…</h2></div> : <Routes>
           <Route path="/" element={<Sportsbook games={games} feed={feed} selections={selections} onSelect={select} />} />
+          <Route path="/model" element={<section className="performance-page">
+            <header className="research-heading"><h1>Model performance</h1><p>How Sideline’s NFL forecasts performed on games held out of training.</p></header>
+            <ModelPanel model={feed?.odds_model} />
+          </section>} />
           <Route path="*" element={<div className="empty-state"><h1>Page unavailable</h1><Link className="secondary-button" to="/">Back to the NFL board</Link></div>} />
         </Routes>}
-        <footer className="site-footer"><span className="footer-brand">sideline.</span><p>Independent NFL forecasts and payout estimates.</p></footer>
-      </main><BetSlip selections={selections} onRemove={id => setPickIds(current => current.filter(pick => pick !== id))} onClear={() => setPickIds([])} drawerOpen={slipOpen} isCompact={isCompact} onClose={closeSlip} /></div>
+      </main>
+      <BetSlip selections={selections} stake={stake} onStake={setStake}
+        onRemove={id => setPickIds(current => current.filter(pick => pick !== id))}
+        onClear={() => { setPickIds([]); setStake('') }}
+        drawerOpen={slipOpen} isCompact={isCompact} onClose={closeSlip} />
     </div>
     {slipOpen && isCompact && <button className="slip-scrim" aria-label="Close bet slip" onClick={closeSlip} />}
-    {selections.length > 0 && !slipOpen && <a ref={slipTrigger} className="mobile-slip-jump" href="#bet-slip" onClick={event => { event.preventDefault(); setSlipOpen(true) }}><span><Ticket size={16} /> {selections.length} pick{selections.length === 1 ? '' : 's'} in your slip</span><strong>View bet slip ↑</strong></a>}
+    {showSlipBar && <button ref={slipTrigger} type="button" className="research-slip-bar" aria-controls="bet-slip"
+      aria-label="View bet slip" onClick={() => setSlipOpen(true)}>
+      <span className="slip-bar-count"><Ticket size={17} /> {selections.length} {selections.length === 1 ? 'pick' : 'picks'}</span>
+      <span className="slip-bar-value">{mobilePayout ? <><small>Projected payout</small><strong>{mobilePayout}</strong></> : <strong>View bet slip</strong>}</span>
+      <ChevronUp size={19} />
+    </button>}
+    <dialog ref={replaceDialog} className="help-modal replace-pick-dialog" aria-labelledby="replace-pick-title"
+      aria-describedby="replace-pick-description" onClose={event => finishReplacement(event.currentTarget.returnValue === 'replace')}>
+      <h2 id="replace-pick-title">Replace this pick?</h2>
+      <p id="replace-pick-description">{replacement && <>
+        Replace {replacement.previous.label} ({marketName[replacement.previous.market]}) with {replacement.next.outcome.label} ({marketName[replacement.next.outcome.market]})? The slip supports one pick per game.
+      </>}</p>
+      <form method="dialog" className="replace-pick-actions">
+        <button value="keep" className="secondary-button" autoFocus>Keep current pick</button>
+        <button value="replace" className="primary-button">Replace pick</button>
+      </form>
+    </dialog>
     {help && <div className="modal-backdrop" onClick={() => setHelp(false)}>
       <section className="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title" onClick={event => event.stopPropagation()}>
         <div className="flex items-center justify-between"><h2 id="help-title">How Sideline works</h2><button autoFocus className="icon-button" aria-label="Close help" onClick={() => setHelp(false)}><X size={20} /></button></div>
-        <p>Add picks to your slip, then enter a stake to preview the return at the displayed odds. Choose Parlay to preview 2–10 picks from different games.</p>
+        <p>Add picks to your slip, then enter a stake to preview the return at the displayed odds. One pick is a single. Add picks from different games to preview a parlay of up to 10 legs.</p>
         <p>Break-even chance is the win rate the posted payout requires. Sideline estimates moneyline win chances with its NFL model. Parlay estimates assume independent games.</p>
         <button className="primary-button" onClick={() => setHelp(false)}>View the board <ArrowUpRight size={16} /></button>
       </section>

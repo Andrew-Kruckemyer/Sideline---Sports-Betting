@@ -18,6 +18,13 @@ export function stakeCents(value: string): bigint | null {
   return cents > 0n ? cents : null
 }
 
+export function slipIssue(selections: Selection[]) {
+  if (new Set(selections.map(item => item.game.id)).size !== selections.length) {
+    return 'Keep one pick per game to preview this parlay.'
+  }
+  return selections.length > 10 ? 'Remove picks until the slip has 10 legs or fewer.' : null
+}
+
 export function slipPrice(selections: Selection[]) {
   // Use a fraction to keep payouts exact until the final cent is rounded.
   let numerator = 1n

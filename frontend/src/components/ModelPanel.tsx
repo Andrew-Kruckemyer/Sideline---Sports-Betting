@@ -1,14 +1,45 @@
-import { BrainCircuit } from 'lucide-react'
+import { percent } from '../slip'
 import type { ModelStatus } from '../types'
 
 export default function ModelPanel({ model }: { model: ModelStatus | undefined }) {
-  if (!model?.report) return <div className="model-panel"><BrainCircuit size={23} /><div><strong>Winner model is warming up</strong><p>{model?.message || 'Loading historical results and advanced team stats.'}</p></div></div>
+  if (!model?.report) return <div className="performance-section" role="status"><h2>Model report unavailable</h2><p>{model?.message || 'The report appears after the NFL model has loaded.'}</p></div>
   const report = model.report
-  return <section className="model-panel" aria-label="Winner model performance">
-    <div className="model-heading"><BrainCircuit size={22} /><div><span className="eyebrow">YOUR WINNER MODEL</span><h2>{model.name}</h2></div><span className={`model-state ${model.state !== 'ready' ? 'warning' : ''}`}>{model.state === 'ready' ? 'Experimental' : model.state}</span></div>
-    <p>Trained on {model.training_games?.toLocaleString()} completed games, including this season. Sideline estimates the win probability. DraftKings supplies the moneyline used for virtual payouts.</p>
-    <div className="model-metrics"><div><span>Results included</span><strong>{model.results_through}</strong></div><div><span>Advanced stats included</span><strong>{model.stats_through || 'Unavailable'}</strong></div><div><span>{report.test_season} held-out accuracy</span><strong>{(report.test.accuracy * 100).toFixed(1)}% <small>/ {report.test.games} games</small></strong></div></div>
-    {model.message && <p className="model-warning">{model.message}</p>}
-    <details className="model-details"><summary>How it performs & what goes into it</summary><p>Model: {report.selected}. Parameters selected on an earlier season; the {report.test_season} test season was held out from selection.</p><table><thead><tr><th>Probability error</th><th>This model</th><th>Elo baseline</th><th>Home-rate baseline</th></tr></thead><tbody><tr><th>Brier score ↓</th><td>{report.test.brier.toFixed(3)}</td><td>{report.elo_test.brier.toFixed(3)}</td><td>{report.home_rate_baseline_test.brier.toFixed(3)}</td></tr><tr><th>Log loss ↓</th><td>{report.test.log_loss.toFixed(3)}</td><td>{report.elo_test.log_loss.toFixed(3)}</td><td>{report.home_rate_baseline_test.log_loss.toFixed(3)}</td></tr></tbody></table><p>Inputs: Elo strength, recent margins and efficiency, rest, and home field. {report.selected.startsWith('injury') ? 'When both teams have reports, the model also uses published injury statuses and schedule-listed QB changes; otherwise it uses the base model.' : 'Injury and QB candidates were tested but were not selected for this model.'} Historical injury files identify game weeks but lack publication timestamps.</p><p>Projected QBs are schedule listed, not confirmed starters. Weather forecasts are displayed and archived, but are not model inputs. No bookmaker prices are used. Historical files include later corrections; this is not a fully archived point-in-time simulation.</p><p>Conditional on a decisive result. No promised accuracy or betting edge. Version {model.version}.</p></details>
-  </section>
+  const metrics = [
+    { name: model.name ?? 'Sideline model', values: report.test },
+    { name: 'Elo baseline', values: report.elo_test },
+    { name: 'Home win-rate baseline', values: report.home_rate_baseline_test },
+  ]
+  return <div className="performance-report">
+    <section className="performance-section">
+      <h2>{report.test_season} test season</h2>
+      <div className="performance-metrics">
+        <div><span>Winner accuracy</span><strong>{percent(report.test.accuracy)}</strong><small>{report.test.games} decisive games</small></div>
+        <div><span>Brier score</span><strong>{report.test.brier.toFixed(3)}</strong><small>Lower is better</small></div>
+        <div><span>Log loss</span><strong>{report.test.log_loss.toFixed(3)}</strong><small>Lower is better</small></div>
+      </div>
+      {model.message && <p className="model-warning">{model.message}</p>}
+      <table className="performance-table">
+        <thead><tr><th scope="col">Model</th><th scope="col">Accuracy</th><th scope="col">Brier</th><th scope="col">Log loss</th></tr></thead>
+        <tbody>{metrics.map(({ name, values }) => <tr key={name}><th scope="row">{name}</th><td>{percent(values.accuracy)}</td><td>{values.brier.toFixed(3)}</td><td>{values.log_loss.toFixed(3)}</td></tr>)}</tbody>
+      </table>
+    </section>
+    {!!report.calibration?.length && <section className="performance-section">
+      <h2>Calibration</h2><p>Average predicted home win chance compared with the actual home win rate.</p>
+      <table className="performance-table calibration-table">
+        <thead><tr><th scope="col">Forecast range</th><th scope="col">Predicted</th><th scope="col">Observed</th><th scope="col">Games</th></tr></thead>
+        <tbody>{report.calibration.map(({ range: [low, high], predicted, observed, games }) => <tr key={low}>
+          <th scope="row">{Math.round(low * 100)}–{Math.round(high * 100)}%</th>
+          <td><div className="calibration-meter"><i style={{ width: percent(predicted) }} aria-hidden="true" /><span>{percent(predicted)}</span></div></td>
+          <td><div className="calibration-meter observed"><i style={{ width: percent(observed) }} aria-hidden="true" /><span>{percent(observed)}</span></div></td>
+          <td>{games}</td>
+        </tr>)}</tbody>
+      </table>
+    </section>}
+    <section className="performance-section">
+      <h2>Training and limitations</h2>
+      <p>{report.selected} · {model.training_games?.toLocaleString() ?? '—'} training games · Version {model.version}</p>
+      <p>Results through {model.results_through ?? '—'}. Advanced team stats through {model.stats_through ?? '—'}.</p>
+      <ul>{report.limitations.map(limitation => <li key={limitation}>{limitation}</li>)}</ul>
+    </section>
+  </div>
 }

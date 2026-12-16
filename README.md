@@ -65,13 +65,13 @@ The direct ESPN client and URLs have been removed. Existing fixtures are reconci
 
 To load DraftKings moneylines, get an API key from [The Odds API](https://the-odds-api.com/). Put `ODDS_API_KEY=<your key>` in `backend/.env` and start Uvicorn with `--env-file .env` from `backend/`. Sideline fetches pregame moneylines at most every two hours while NFL fixtures are scheduled. Each refresh also requests DraftKings outcome IDs for the slip links. The board shows when the last quote was checked and closes the offer when a successful refresh removes it, the quote expires, or the game reaches kickoff. The schedule, results, and winner model are available without a key.
 
-Select a completed week in the Season week menu to open its Results. Completed games show any DraftKings prices saved before kickoff.
+The NFL board puts model win probabilities, DraftKings prices, and break-even probabilities side by side. The board opens on the next scheduled week. Use the Season week menu or its arrows to jump between weeks, or select **All weeks** for the full board. Results opens the latest completed games when no week is selected. Completed games show any DraftKings prices saved before kickoff. The Model performance page contains the held-out report, baseline comparisons, and calibration.
 
-Add picks to the slip and choose **Singles** for individual payouts or **Parlay** to combine 2–10 picks from different games. On mobile, **View bet slip** opens a drawer. Enter a hypothetical stake to preview profit and total payout. Parlay payouts multiply the decimal equivalents of each leg’s American odds and round once to the nearest cent.
+Add one pick to preview a single, or combine 2–10 picks from different games to preview a parlay. Selecting another outcome from the same game asks you to confirm the replacement. On mobile, the slip bar shows the pick count and projected payout. **View bet slip** opens a drawer. Enter a hypothetical stake to preview profit and total payout. The stake stays in the slip as you change picks. Parlay payouts multiply the decimal equivalents of each leg’s American odds and round once to the nearest cent.
 
 The slip compares the model win probability with the break-even probability implied by the posted payout. A parlay model probability multiplies its moneyline probabilities, assuming independent games. The model excludes ties, and a combined model estimate requires a prediction for each leg. Spread and total probabilities are unavailable.
 
-**Open in DraftKings** uses the feed’s DraftKings outcome IDs to request a prefilled slip. Users review current odds, eligibility, and payout in DraftKings. **Copy slip** keeps the matchup, market, selection, and displayed odds available when an outcome link is missing.
+**Open in DraftKings** shows a handoff with two steps. For a fresh slip, open DraftKings, select **Bet Slip → Clear All**, and return to Sideline. **Import picks** adds the current Sideline picks using the feed’s outcome IDs. DraftKings keeps any picks already in its slip. Users review current odds, eligibility, and payout there. **Copy slip** keeps the matchup, market, selection, and displayed odds available when an outcome link is missing.
 
 Existing virtual bet records and their API endpoints are retained for compatibility.
 

@@ -16,26 +16,59 @@ test('live slip previews parlays and builds full or fallback handoffs', async ({
   await page.route('**/api/events', route => route.fulfill({ json: games }))
   await page.route('**/api/feed', route => route.fulfill({ json: { mode: 'live', state: 'ready', last_success: now, poll_seconds: 300 } }))
   await page.goto('/')
-  await page.getByRole('button', { name: 'Home 1, moneyline, +125' }).click()
-  await page.getByRole('button', { name: 'Home 2, moneyline, -150' }).click()
-  if (testInfo.project.name === 'mobile') await page.getByRole('link', { name: /View bet slip/ }).click()
+  const mobile = testInfo.project.name === 'mobile'
   const slip = page.locator('#bet-slip')
-  await expect(slip.getByRole('link', { name: 'Open in DraftKings' }).first()).toHaveAttribute('href', 'https://sportsbook.draftkings.com/?outcomes=0ML1231_1')
-  await slip.getByRole('button', { name: 'Parlay', exact: true }).click()
-  await slip.getByLabel('Stake to preview').fill('0.10')
+  const stake = slip.getByLabel('Stake to preview')
+  const handoff = slip.getByRole('button', { name: 'Open in DraftKings' })
+  const imports = slip.getByRole('link', { name: /^Import / })
+  await page.context().route('https://sportsbook.draftkings.com/**', route => route.fulfill({ body: 'DraftKings test page' }))
+  await page.getByRole('button', { name: 'Home 1, moneyline, +125' }).click()
+  if (mobile) await page.getByRole('button', { name: 'View bet slip' }).click()
+  await expect(slip.getByText('Single', { exact: true })).toBeVisible()
+  await expect(imports).toHaveCount(0)
+  await handoff.click()
+  await expect(slip.getByText('Bet Slip → Clear All')).toBeVisible()
+  await expect(slip.getByRole('link', { name: 'Open DraftKings to clear' })).toHaveAttribute('href', 'https://sportsbook.draftkings.com/')
+  const singleUrl = 'https://sportsbook.draftkings.com/?outcomes=0ML1231_1'
+  await expect(imports).toHaveAttribute('href', singleUrl)
+  const [popup] = await Promise.all([page.waitForEvent('popup'), imports.click()])
+  await expect(popup).toHaveURL(singleUrl)
+  await popup.close()
+  await expect(handoff).toHaveAttribute('aria-expanded', 'false')
+  await expect(imports).toHaveCount(0)
+  await stake.fill('0.10')
+  await expect(slip.locator('.total-return strong')).toHaveText('$0.23')
+  if (mobile) {
+    await slip.getByRole('button', { name: 'Close bet slip' }).click()
+    await expect(page.getByRole('button', { name: 'View bet slip' })).toContainText('$0.23')
+  }
+  await page.getByRole('button', { name: 'Home 2, moneyline, -150' }).click()
+  if (mobile) await page.getByRole('button', { name: 'View bet slip' }).click()
+  await expect(slip.getByText('2-leg parlay', { exact: true })).toBeVisible()
+  await expect(stake).toHaveValue('0.10')
   await expect(slip.locator('.total-return strong')).toHaveText('$0.38')
   await expect(slip.getByText('49.0%', { exact: true })).toBeVisible()
   await expect(slip.getByText('26.7%', { exact: true })).toBeVisible()
-  await expect(slip.getByRole('link', { name: 'Open in DraftKings' })).toHaveAttribute('href', 'https://sportsbook.draftkings.com/?outcomes=0ML1231_1+0ML1232_1')
+  await expect(imports).toHaveCount(0)
+  await handoff.click()
+  await expect(imports).toHaveAttribute('href', 'https://sportsbook.draftkings.com/?outcomes=0ML1231_1+0ML1232_1')
   games[1].moneyline!.links = null
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect(slip.getByRole('link', { name: 'Open in DraftKings' })).toHaveCount(0)
+  await expect(handoff).toHaveCount(0)
+  await expect(imports).toHaveCount(0)
   await slip.getByRole('button', { name: 'Copy slip' }).click()
   await expect(slip.getByRole('status')).toHaveText('Copied to clipboard.')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Home 2 (-150)')
+  await slip.getByRole('button', { name: 'Remove Home 2' }).click()
+  await expect(slip.getByText('Single', { exact: true })).toBeVisible()
+  await expect(stake).toHaveValue('0.10')
+  await expect(slip.locator('.total-return strong')).toHaveText('$0.23')
+  await expect(imports).toHaveCount(0)
+  await handoff.click()
+  await expect(imports).toHaveAttribute('href', singleUrl)
 })
 
-test('NFL board shows the model pick and DraftKings prices, with closed prices on feed outages', async ({ page }, testInfo) => {
+test('NFL board compares probabilities and prices and shows the model report', async ({ page }, testInfo) => {
   const now = Date.now()
   const base: Game = {
     id: 101, sport: 'NFL', source: 'nflverse',
@@ -60,20 +93,44 @@ test('NFL board shows the model pick and DraftKings prices, with closed prices o
     { ...base, id: 103, status: 'final', status_detail: 'Final', away_score: 28, home_score: 21 },
     { ...base, id: 104, status: 'cancelled', status_detail: 'Cancelled' },
   ]
-  let feed: FeedStatus = { mode: 'live', provider: 'nflverse', state: 'ready', last_success: new Date(now).toISOString(), message: null, poll_seconds: 300 }
+  const metrics = { games: 284, accuracy: 0.637, brier: 0.218, log_loss: 0.623 }
+  let feed: FeedStatus = {
+    mode: 'live', provider: 'nflverse', state: 'ready', last_success: new Date(now).toISOString(), message: null, poll_seconds: 300,
+    draftkings: { state: 'ready', last_success: new Date(now).toISOString() },
+    odds_model: { name: 'NFL win model', state: 'ready', version: 'test-model', results_through: '2026-11-09',
+      report: { selected: 'logistic', test_season: 2025, test: metrics, elo_test: { ...metrics, accuracy: .60, brier: .23, log_loss: .65 },
+        home_rate_baseline_test: { ...metrics, accuracy: .55, brier: .24, log_loss: .68 },
+        limitations: ['Historical files can change.'],
+        calibration: [{ range: [0.6, 0.7], games: 22, predicted: 0.65, observed: 0.61 }] } },
+  }
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     const data = path === '/api/events' ? games : path === '/api/feed' ? feed : []
     await route.fulfill({ json: data })
   })
   await page.goto('/')
-  await expect(page.getByText('NFL model picks · DraftKings moneylines')).toBeVisible()
-  await expect(page.getByText('CHI 60.0%')).toBeVisible()
-  await expect(page.locator('.game-card')).toContainText('Model pick: Chicago Bears')
-  await expect(page.locator('.game-card')).toContainText('Projected QBs')
-  await expect(page.locator('.game-card')).toContainText('Schedule listed; not confirmed starters')
-  await expect(page.locator('.game-card')).toContainText('42°F · Wind 12 mph')
-  await expect(page.locator('.game-card')).toContainText('NWS forecast · Not a model input')
+  await expect(page.getByRole('heading', { name: 'NFL matchups' })).toBeVisible()
+  const board = page.locator('.game-card')
+  const lions = board.getByRole('row').filter({ hasText: 'Detroit Lions' })
+  const bears = board.getByRole('row').filter({ hasText: 'Chicago Bears' })
+  await expect(lions).toContainText('40.0%')
+  await expect(lions).toContainText('44.4%')
+  await expect(lions).toContainText('-4.4 pp')
+  await expect(bears).toContainText('60.0%')
+  await expect(bears).toContainText('59.2%')
+  await expect(bears).toContainText('+0.8 pp')
+  await board.getByText('Game context', { exact: true }).click()
+  await expect(board.getByText('Projected QBs')).toBeVisible()
+  await expect(board.getByText('42°F · Wind 12 mph', { exact: false })).toBeVisible()
+  await board.getByText('Game context', { exact: true }).click()
+  await page.getByRole('link', { name: 'Model performance' }).click()
+  await expect(page.getByRole('heading', { name: 'Model performance' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Calibration' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: '60–70%' })).toContainText('61.0%')
+  await page.screenshot({ path: testInfo.outputPath('model-performance.png'), fullPage: true })
+  await page.getByRole('link', { name: 'NFL board' }).click()
+  await expect(page.getByRole('heading', { name: 'NFL matchups' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('nfl-board.png'), fullPage: true })
   await expect(page.getByRole('link', { name: 'Simulator', exact: true })).toHaveCount(0)
   await expect(page.locator('.game-card')).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Detroit Lions, moneyline, +125', exact: true })).toBeEnabled()
@@ -87,7 +144,7 @@ test('NFL board shows the model pick and DraftKings prices, with closed prices o
   await page.getByRole('button', { name: 'Results', exact: true }).click()
   await expect(page.locator('.game-card')).toHaveCount(2)
   await expect(page.locator('.score')).toHaveText(['28', '21'])
-  await expect(page.getByText('CANCELLED', { exact: true })).toBeVisible()
+  await expect(page.getByText('Cancelled', { exact: true })).toBeVisible()
   feed = { ...feed, state: 'delayed', message: 'NFL updates are temporarily unavailable.' }
   games[0] = { ...base, scores_updated_at: new Date(now - 16 * 60_000).toISOString() }
   await page.goto('/?view=upcoming')
@@ -121,6 +178,18 @@ test('filter the remaining season by week and keep that choice after reload', as
   await page.goto('/')
   const week = page.getByRole('combobox', { name: 'Season week' })
   await expect(week.locator('option')).toHaveText(['All weeks', '2026 · Week 6', '2026 · Week 7', '2026 · Week 8', '2026 · Week 18', '2026 · Postseason · Wild Card'])
+  await expect(week).toHaveValue('2026-2-7')
+  await expect(page.locator('.game-card')).toHaveCount(1)
+  await expect(page.locator('.game-card')).toContainText('Detroit Lions')
+  await page.getByRole('button', { name: 'Results', exact: true }).click()
+  await expect(week).toHaveValue('2026-2-8')
+  await expect(page.locator('.game-card')).toContainText('Dallas Cowboys')
+  await page.getByRole('button', { name: 'Upcoming 1' }).click()
+  await expect(week).toHaveValue('2026-2-7')
+  await page.getByRole('button', { name: 'Next week', exact: true }).click()
+  await expect(week).toHaveValue('2026-2-8')
+  await page.getByRole('button', { name: 'Previous week', exact: true }).click()
+  await expect(week).toHaveValue('2026-2-7')
   await week.selectOption('2026-2-6')
   await expect(page.getByRole('button', { name: 'Results', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.game-card')).toContainText('Minnesota Vikings')
@@ -151,5 +220,8 @@ test('filter the remaining season by week and keep that choice after reload', as
   await week.selectOption('2026-3-1')
   await expect(page.locator('.game-card')).toContainText('Baltimore Ravens')
   await week.selectOption('all')
+  await expect(page.locator('.game-card')).toHaveCount(5)
+  await page.reload()
+  await expect(week).toHaveValue('all')
   await expect(page.locator('.game-card')).toHaveCount(5)
 })

@@ -73,5 +73,5 @@ export interface ModelStatus {
   results_through?: string
   stats_through?: string | null
   training_games?: number
-  report?: { selected: string; test_season: number; test: ModelMetrics; elo_test: ModelMetrics; home_rate_baseline_test: ModelMetrics; limitations: string[]; current_season_monitor?: ModelMetrics }
+  report?: { selected: string; test_season: number; test: ModelMetrics; elo_test: ModelMetrics; home_rate_baseline_test: ModelMetrics; limitations: string[]; calibration?: { range: [number, number]; games: number; predicted: number; observed: number }[]; current_season_monitor?: ModelMetrics }
 }

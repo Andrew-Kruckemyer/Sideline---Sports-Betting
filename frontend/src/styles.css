@@ -176,7 +176,7 @@ input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .week-filter > span { font-size: 9px; }
 .board-note { text-align: center; color: #84927d; font-size: 9px; line-height: 1.7; margin: 20px 0 30px; }
 .bet-slip { border: 1px solid #333e2e; background: #181e18; border-radius: 9px; align-self: start; position: sticky; top: 22px; max-height: calc(100dvh - 44px); display: flex; flex-direction: column; overflow: hidden; scroll-margin-top: 20px; }
-.slip-title, .slip-tabs { flex-shrink: 0; }
+.slip-title, .slip-type { flex-shrink: 0; }
 .slip-actions { display: flex; align-items: center; gap: 7px; }
 .slip-close { display: none; }
 .slip-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-gutter: stable; }
@@ -190,9 +190,7 @@ input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .icon-button:hover { background: #33402a; color: #d9eacb; }
 .slip-mode { display: flex; align-items: center; gap: 5px; font-size: 9px; color: #c5f277; padding: 14px 18px; background: #222b1d; border-bottom: 1px solid #333f2d; }
 .slip-mode > span { color: #9fac95; margin-left: auto; font-size: 8px; }
-.slip-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 16px; background: #222b1d; border-bottom: 1px solid #333f2d; }
-.slip-tabs button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 9px; border: 1px solid #44513a; border-radius: 6px; color: #b7c4aa; font-size: 11px; font-weight: 700; }
-.slip-tabs button.active { background: #c5f277; border-color: #c5f277; color: #182211; }
+.slip-type { padding: 10px 16px; background: #222b1d; border-bottom: 1px solid #333f2d; color: #c5f277; font-size: 12px; font-weight: 600; }
 .parlay-pick, .parlay-leg { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 0; border-bottom: 1px solid #3b4733; }
 .parlay-pick > div, .parlay-leg > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .parlay-pick strong, .parlay-leg strong { font-size: 12px; }
@@ -332,3 +330,11 @@ input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .slip-copy { width: 100%; justify-content: center; margin-top: 10px; }
 .slip-copy-text { width: 100%; margin-top: 8px; color: inherit; background: transparent; }
 .total-return strong { overflow-wrap: anywhere; text-align: right; }
+
+.replace-pick-dialog { margin: auto; width: min(calc(100% - 32px), 470px); color: #e6eedf; }
+.replace-pick-dialog::backdrop { background: #000a; }
+.replace-pick-dialog h2 { margin-top: 0; }
+.replace-pick-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+.draftkings-handoff { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid #435337; border-radius: 6px; }
+.draftkings-handoff .slip-note { margin: 0 0 2px; }
